@@ -104,7 +104,7 @@
       el('button', { class: 'et-ib', type: 'button', 'aria-label': 'Quitter l’étude guidée et revenir au PDF', onclick: close }, ico(I.back)),
       el('div', { class: 'et-tt' },
         el('span', { class: 'et-kicker' }, (S.p.matiere || 'Fiche') + ' · Étude guidée'),
-        el('span', { class: 'et-name' }, S.data.titre || S.p.titre)),
+        el('span', { class: 'et-name' }, S.p.titre || S.data.titre)),
       el('span', { class: 'et-pill' }, label),
       el('div', { class: 'et-prog' },
         el('div', { class: 'et-pl' }, el('span', { class: 'num' }, S.mode === 'retry' ? `À refaire : ${Math.min(S.idx + 1, S.queue.length)} / ${S.queue.length}` : `Étape ${pIdx} / ${pages.length}`), el('span', { class: 'num' }, sc.n ? `${sc.ok} juste${sc.ok > 1 ? 's' : ''} sur ${sc.n}` : 'Pas encore de réponse')),

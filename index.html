@@ -1225,7 +1225,7 @@ function pageEtude() {
     const cta = !ready ? null : !x.started ? 'Commencer' : x.done ? 'Voir le bilan' : 'Reprendre';
     return h('section', { class: 'eg-card ' + mcls(mat) },
       h('div', { class: 'eg-top' }, h('span', { class: 'label ' + mcls(mat) }, /^(Anatomie|Génétique|Physiologie)$/.test(sec || '') ? sec : mat), x.done ? h('span', { class: 'eg-badge ok' }, `${x.pct} %`) : null),
-      h('h3', { class: 'eg-t' }, x.data.titre || (p && p.titre) || id),
+      h('h3', { class: 'eg-t' }, (p && p.titre) || x.data.titre || id),
       h('span', { class: 'eg-m num' }, `${x.pages} pages · ${x.total} QCM · ≈ ${Math.max(5, Math.round(x.pages * 1.2 + x.total * 0.4))} min`),
       h('span', { class: 'eg-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${x.total ? Math.round(x.seen / x.total * 100) : 0}%` })),
       h('span', { class: 'eg-s' }, ready ? status : 'Arrive avec la prochaine mise à jour du site'),
@@ -1260,7 +1260,7 @@ function pageEtude() {
     h('div', { class: 'eg-stats' },
       h('div', { class: 'eg-stat' }, h('span', { class: 'v num' }, String(seenAll), h('small', {}, ` / ${totAll}`)), h('span', { class: 'k' }, 'QCM répondus')),
       h('div', { class: 'eg-stat' }, h('span', { class: 'v num' }, seenAll ? Math.round(okAll / seenAll * 100) + ' %' : '—'), h('span', { class: 'k' }, 'de bonnes réponses')),
-      next ? h('div', { class: 'eg-stat eg-next' }, h('span', { class: 'k' }, 'À faire maintenant'), h('b', {}, all[next[0]].titre), h('button', { class: 'btn primary-btn', type: 'button', onclick: (e) => go(pdfs.find((q) => q.id === next[0]), all[next[0]], e.currentTarget) }, next[1].started ? 'Reprendre' : 'Commencer')) : null),
+      next ? h('div', { class: 'eg-stat eg-next' }, h('span', { class: 'k' }, 'À faire maintenant'), h('b', {}, (pdfs.find((q) => q.id === next[0]) || {}).titre || all[next[0]].titre), h('button', { class: 'btn primary-btn', type: 'button', onclick: (e) => go(pdfs.find((q) => q.id === next[0]), all[next[0]], e.currentTarget) }, next[1].started ? 'Reprendre' : 'Commencer')) : null),
     sections);
 }
 
