@@ -14,7 +14,7 @@ Usage : SITE_PASSWORD=... python3 tools/build.py <src> <dossier_du_depot>
 Le sel est conservé d'un build à l'autre (cfg.json existant) pour que le
 mot de passe et la clé mémorisée sur les appareils restent valables.
 """
-import base64, hashlib, json, os, sys
+import base64, hashlib, json, os, re, sys
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -55,6 +55,14 @@ def main():
                     bundle[k] = prev[k]
         except Exception:
             pass
+    # Cours retirés du site (PDF + étude guidée) : BIOL-G1108 n'est pas créditable pour Hadi (déc. 2026)
+    exclu = re.compile(r"BIOL-?G1108", re.I)
+    retires = {str(p.get("id")) for p in bundle["pdfs"]
+               if exclu.search(f"{p.get('cours', '')} {p.get('id', '')} {p.get('fichier', '')}")}
+    bundle["pdfs"] = [p for p in bundle["pdfs"] if str(p.get("id")) not in retires]
+    if isinstance(bundle["etude"], dict):
+        bundle["etude"] = {k: v for k, v in bundle["etude"].items()
+                           if k not in retires and not exclu.search(k)}
     from datetime import datetime, timezone
     bundle["maj"] = datetime.now(timezone.utc).isoformat(timespec="minutes")
 
