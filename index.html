@@ -1218,13 +1218,13 @@ function pageEtude() {
     } catch (_) { btn.textContent = 'Impossible d’ouvrir, réessaie'; setTimeout(() => { btn.textContent = lab; }, 2500); }
     finally { btn.disabled = false; if (btn.textContent === 'Ouverture…') btn.textContent = lab; }
   };
-  const cardOf = (id, x, sec) => {
+  const cardOf = (id, x) => {
     const p = pdfs.find((q) => q.id === id), ready = !!(p && p.enc);
-    const mat = sec === 'Anatomie' ? 'Anatomie' : (p && p.matiere) || 'Bio';
+    const mat = (p && p.matiere) || 'Bio';
     const status = !x.started ? 'Pas encore commencée' : x.done ? `Terminée · ${x.ok} / ${x.seen} justes` : `En cours · ${x.seen} / ${x.total} répondues`;
     const cta = !ready ? null : !x.started ? 'Commencer' : x.done ? 'Voir le bilan' : 'Reprendre';
     return h('section', { class: 'eg-card ' + mcls(mat) },
-      h('div', { class: 'eg-top' }, h('span', { class: 'label ' + mcls(mat) }, /^(Anatomie|Génétique|Physiologie)$/.test(sec || '') ? sec : mat), x.done ? h('span', { class: 'eg-badge ok' }, `${x.pct} %`) : null),
+      h('div', { class: 'eg-top' }, h('span', { class: 'label ' + mcls(mat) }, mat), x.done ? h('span', { class: 'eg-badge ok' }, `${x.pct} %`) : null),
       h('h3', { class: 'eg-t' }, (p && p.titre) || x.data.titre || id),
       h('span', { class: 'eg-m num' }, `${x.pages} pages · ${x.total} QCM · ≈ ${Math.max(5, Math.round(x.pages * 1.2 + x.total * 0.4))} min`),
       h('span', { class: 'eg-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${x.total ? Math.round(x.seen / x.total * 100) : 0}%` })),
@@ -1234,28 +1234,13 @@ function pageEtude() {
   const head = h('header', { class: 'page-head' }, h('h1', {}, 'Étude guidée'), h('p', {}, 'Tu lis une page de ta fiche, elle se cache, tu réponds au QCM et tu vois tout de suite si c’est juste.'));
   if (!ids.length) return h('div', { class: 'page eg' }, head, h('div', { class: 'empty-box' }, h('p', {}, 'Aucune fiche n’a encore de QCM.')));
   const next = ids.map((id, i) => [id, st[i]]).find(([id, x]) => !x.done && pdfs.some((q) => q.id === id && q.enc));
-  // BIOL-G1108 : une section par AA (Anatomie / Génétique / Physiologie) ; le reste (biologie générale…) dans sa propre section
-  const AA = [['anat', 'Anatomie', 'anat'], ['gen', 'Génétique', 'bio'], ['physio', 'Physiologie', 'bio']];
-  const aaOf = (id) => {
-    const p = pdfs.find((q) => q.id === id) || {};
-    if (!/BIOL-?G1108/i.test((p.cours || '') + ' ' + id)) return null;
-    if (p.aa && AA.some((a) => a[0] === p.aa)) return p.aa;
-    const t = `${p.titre || ''} ${all[id].titre || ''} ${id}`;
-    if (/anatom|locomot/i.test(t)) return 'anat';
-    if (/g[ée]n[ée]ti|variabilit|h[ée]r[ée]dit|mutation|all[èe]le/i.test(t)) return 'gen';
-    return 'physio'; // AA Physiologie (K. Mc Entee) : intro, respiratoire, sang…
-  };
-  const idx = ids.map((id, i) => i), aa = ids.map(aaOf);
+  const idx = ids.map((id, i) => i);
   const group = (title, cls, list) => h('section', { class: 'group eg-group' },
     h('div', { class: 'group-head' }, h('h3', { class: 'gdot', style: `--c:var(--${cls})` }, title),
       h('span', { class: 'n num' }, `${list.length} fiche${list.length > 1 ? 's' : ''} · ${list.reduce((a, i) => a + st[i].total, 0)} QCM`)),
-    h('div', { class: 'eg-grid' }, list.map((i) => cardOf(ids[i], st[i], title))));
-  const rest = idx.filter((i) => !aa[i]);
-  const restName = rest.every((i) => ((pdfs.find((q) => q.id === ids[i]) || {}).matiere || 'Bio') === 'Bio') ? 'Biologie générale' : 'Autres fiches';
-  const sections = [
-    ...AA.map(([k, title, cls]) => [title, cls, idx.filter((i) => aa[i] === k)]),
-    [restName, 'bio', rest]
-  ].filter((s) => s[2].length).map(([t, c, l]) => group(t, c, l));
+    h('div', { class: 'eg-grid' }, list.map((i) => cardOf(ids[i], st[i]))));
+  const restName = idx.every((i) => ((pdfs.find((q) => q.id === ids[i]) || {}).matiere || 'Bio') === 'Bio') ? 'Biologie générale' : 'Fiches';
+  const sections = group(restName, 'bio', idx);
   return h('div', { class: 'page eg' }, head,
     h('div', { class: 'eg-stats' },
       h('div', { class: 'eg-stat' }, h('span', { class: 'v num' }, String(seenAll), h('small', {}, ` / ${totAll}`)), h('span', { class: 'k' }, 'QCM répondus')),
@@ -1701,6 +1686,7 @@ function start() {
 // fin du chargement : les squelettes s'effacent pendant que les vraies cartes arrivent
 function endBoot() {
   const html = document.documentElement, sk = $('#skel');
+  if (!sk) { html.classList.remove('booting'); return; } // déjà retiré (connexion après un premier écran de verrouillage)
   if (!html.classList.contains('booting')) { sk.remove(); return; }
   html.classList.remove('booting');
   if (window.Q1Motion && !Q1Motion.reduce() && !$('#app').hidden) { sk.classList.add('out'); setTimeout(() => sk.remove(), 450); } else sk.remove();

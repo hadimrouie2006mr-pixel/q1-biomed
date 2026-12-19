@@ -1,6 +1,7 @@
 # Refonte « bento » — plan de travail
 
-Branche : `refonte-bento` (ne jamais pousser sur `main` : l'agent site y publie les données).
+> Refonte terminée et fusionnée dans `main` (oct. 2026). Les consignes de branche et de lots ci-dessous sont historiques ; seuls les « Jetons de design » et le « Lot 6 — détail » servent encore de référence. Pour publier, suivre `CLAUDE.md`.
+
 Maquettes de référence : canevas Claude Design https://claude.ai/artifact/614NQUVmfuxw8vYK6RyTnt
 (lire un écran : outil Artifact, action `read`, `url` = le canevas, `path` = `project/<fichier>.dc.html`).
 
