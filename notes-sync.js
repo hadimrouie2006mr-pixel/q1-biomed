@@ -204,9 +204,21 @@ async function gh(method, path, body, raw) {
     headers: Object.assign({ Authorization: 'Bearer ' + token, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, body ? { 'Content-Type': 'application/json' } : {}),
     body: body ? JSON.stringify(body) : undefined
   });
-  if (!res.ok) { const e = new Error('GitHub ' + res.status); e.status = res.status; try { e.body = await res.json(); } catch (_) {} throw e; }
+  if (!res.ok) throw await ghError(res);
   if (raw) return res.arrayBuffer();
   return res.status === 204 ? null : res.json();
+}
+// Un 403 veut dire « jeton sans droit d'écriture » OU « trop d'envois d'un coup » (limite de GitHub : 80 par minute,
+// 500 par heure). Le message et les en-têtes font la différence : e.limited, et e.wait = pause demandée en ms.
+async function ghError(res) {
+  const e = new Error('GitHub ' + res.status); e.status = res.status;
+  try { e.body = await res.json(); } catch (_) {}
+  const left = res.headers.get('x-ratelimit-remaining'), reset = +res.headers.get('x-ratelimit-reset') || 0;
+  if (res.status === 429 || (res.status === 403 && (left === '0' || /rate limit|abuse/i.test((e.body && e.body.message) || '')))) {
+    e.limited = true;
+    e.wait = (+res.headers.get('retry-after') || 0) * 1000 || (left === '0' && reset ? Math.max(0, reset * 1000 - Date.now()) : 0);
+  }
+  return e;
 }
 async function getHead() {
   try {
@@ -224,7 +236,8 @@ async function createBranch() {
   const b = await gh('POST', '/git/blobs', { content: 'Cahiers chiffrés de « Mon Q1 Biomed » (AES-GCM). Illisibles sans le mot de passe du site.\n', encoding: 'utf-8' });
   const t = await gh('POST', '/git/trees', { tree: [{ path: 'README.md', mode: '100644', type: 'blob', sha: b.sha }] });
   const c = await gh('POST', '/git/commits', { message: 'Cahiers : création de la branche', tree: t.sha, parents: [] });
-  try { await gh('POST', '/git/refs', { ref: `refs/heads/${BRANCH}`, sha: c.sha }); } catch (e) { if (e.status !== 422) throw e; }
+  try { await gh('POST', '/git/refs', { ref: `refs/heads/${BRANCH}`, sha: c.sha }); } catch (e) { if (e.status !== 422) throw e; return getHead(); }
+  return { commit: c.sha, tree: t.sha };
 }
 async function refreshHead() { const head = await getHead(); if (head && head.commit !== st.head) await pull(head); return head; }
 
@@ -260,41 +273,85 @@ async function pull(head) {
   if (changedPaths.length) emit('change', changedPaths, 'remote');
 }
 
-async function push(head) {
-  const paths = [...dirty];
-  const entries = [], done = [];
-  for (const p of paths) {
-    const data = await get(p); if (!data) { dirty.delete(p); continue; }
-    const ver = docs.get(p).ver;
-    const sealed = await sealJSON(data);
-    const b = await gh('POST', '/git/blobs', { content: toB64(sealed), encoding: 'base64' });
-    entries.push({ path: p, mode: '100644', type: 'blob', sha: b.sha }); done.push([p, b.sha, ver]);
+// Empreinte git d'un fichier (la même que GitHub), calculée ici pour ne pas avoir à la redemander
+async function gitSha(u8) {
+  const h = enc8('blob ' + u8.length + '\0'), all = new Uint8Array(h.length + u8.length); all.set(h); all.set(u8, h.length);
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-1', all))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+// Enregistre un lot de fichiers en UNE requête. Renvoie la nouvelle tête, ou null si un autre appareil a écrit entre-temps.
+async function commitBatch(head, files) {
+  const [o, r] = repo().split('/'), msg = `Cahiers : synchro (${dev})`;
+  const res = await fetch(`${API}/graphql`, {
+    method: 'POST', cache: 'no-store', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      query: 'mutation($i:CreateCommitOnBranchInput!){createCommitOnBranch(input:$i){commit{oid tree{oid}}}}',
+      variables: { i: { branch: { repositoryNameWithOwner: `${o}/${r}`, branchName: BRANCH }, message: { headline: msg }, expectedHeadOid: head.commit, fileChanges: { additions: files.map((f) => ({ path: f.path, contents: toB64(f.bytes) })) } } }
+    })
+  });
+  if (!res.ok) { const e = await ghError(res); if (e.limited || e.status === 401) throw e; }
+  else {
+    const j = await res.json(), c = j.data && j.data.createCommitOnBranch && j.data.createCommitOnBranch.commit;
+    if (c) return { commit: c.oid, tree: c.tree.oid };
+    const errs = j.errors || [];
+    if (errs.some((x) => x.type === 'RATE_LIMITED' || /rate limit/i.test(x.message || ''))) { const e = new Error('GitHub limite'); e.status = 429; e.limited = true; throw e; }
+    if (errs.some((x) => x.type === 'STALE_DATA')) return null;
   }
-  // fichiers (images, audio, PDF) pas encore envoyés
-  const blobsUp = [];
-  for (const rec of await idbAll('blobs')) {
-    if (rec.up) continue;
-    const path = 'notes/blobs/' + rec.sha + '.enc';
-    if (st.tree[path]) { blobsUp.push(rec); continue; }
-    const sealed = await sealBlob(new Uint8Array(rec.data), rec.mime);
-    const b = await gh('POST', '/git/blobs', { content: toB64(sealed), encoding: 'base64' });
-    entries.push({ path, mode: '100644', type: 'blob', sha: b.sha }); blobsUp.push(rec); done.push([path, b.sha, -1]);
-  }
-  if (!entries.length) { for (const rec of blobsUp) { rec.up = true; await idbPut('blobs', rec); } return true; }
+  // Repli : ancienne méthode, un envoi par fichier
+  const entries = [];
+  for (const f of files) { const b = await gh('POST', '/git/blobs', { content: toB64(f.bytes), encoding: 'base64' }); entries.push({ path: f.path, mode: '100644', type: 'blob', sha: b.sha }); }
   const t = await gh('POST', '/git/trees', { base_tree: head.tree, tree: entries });
-  const c = await gh('POST', '/git/commits', { message: `Cahiers : synchro (${dev})`, tree: t.sha, parents: [head.commit] });
+  const c = await gh('POST', '/git/commits', { message: msg, tree: t.sha, parents: [head.commit] });
   try { await gh('PATCH', `/git/refs/heads/${BRANCH}`, { sha: c.sha, force: false }); }
-  catch (e) { if (e.status === 409 || e.status === 422) return false; throw e; }
-  for (const [p, sha, ver] of done) {
-    st.tree[p] = sha;
-    if (ver >= 0) { st.rsha[p] = sha; if (docs.get(p) && docs.get(p).ver === ver) dirty.delete(p); }
+  catch (e) { if (e.status === 409 || e.status === 422) return null; throw e; }
+  return { commit: c.sha, tree: t.sha };
+}
+
+// Envoi par lots : chaque lot accepté est acquis, donc une coupure ou une pause reprend où on en était.
+// Ordre : fichiers joints, pages, cahiers, puis la bibliothèque, pour qu'un cahier n'apparaisse ailleurs qu'une fois complet.
+const LOT_N = 40, LOT_BYTES = 3e6;
+let sent = 0, toSend = 0;
+async function push(head) {
+  const shas = [];
+  for (const sha of await idbKeys('blobs')) {
+    const rec = await idbGet('blobs', sha); if (!rec || rec.up) continue;
+    if (st.tree['notes/blobs/' + sha + '.enc']) { rec.up = true; await idbPut('blobs', rec); } else shas.push(sha);
   }
-  for (const rec of blobsUp) { rec.up = true; await idbPut('blobs', rec); }
-  st.head = c.sha; st.headTree = t.sha; saveState();
-  return true;
+  const rank = (p) => (p === 'notes/index.enc' ? 2 : /^notes\/[^/]+\.enc$/.test(p) ? 1 : 0);
+  const paths = [...dirty].sort((a, b) => rank(a) - rank(b));
+  sent = 0; toSend = shas.length + paths.length;
+  let lot = [], size = 0;
+  const sendLot = async () => {
+    if (!lot.length) return true;
+    const next = await commitBatch(head, lot); if (!next) return false;
+    for (const f of lot) {
+      const g = await gitSha(f.bytes); st.tree[f.path] = g;
+      if (f.blob) { const rec = await idbGet('blobs', f.blob); if (rec) { rec.up = true; await idbPut('blobs', rec); } }
+      else { st.rsha[f.path] = g; if (docs.get(f.path) && docs.get(f.path).ver === f.ver) dirty.delete(f.path); }
+    }
+    head = next; st.head = next.commit; st.headTree = next.tree; saveState();
+    sent += lot.length; lot = []; size = 0; backoff = 0; setStatus('syncing');
+    return true;
+  };
+  const add = async (f) => {
+    if (lot.length && (lot.length >= LOT_N || size + f.bytes.length > LOT_BYTES)) { if (!(await sendLot())) return false; }
+    lot.push(f); size += f.bytes.length; return true;
+  };
+  try {
+    for (const sha of shas) {
+      const rec = await idbGet('blobs', sha); if (!rec) continue;
+      if (!(await add({ path: 'notes/blobs/' + sha + '.enc', blob: sha, bytes: await sealBlob(new Uint8Array(rec.data), rec.mime) }))) return false;
+    }
+    for (const p of paths) {
+      const data = await get(p); if (!data) { dirty.delete(p); continue; }
+      const ver = docs.get(p).ver;
+      if (!(await add({ path: p, ver, bytes: await sealJSON(data) }))) return false;
+    }
+    return await sendLot();
+  } finally { toSend = 0; }
 }
 
 /* ---------- Planification ---------- */
+let pauseUntil = 0; // pause demandée par GitHub
 let busy = false, again = false, pushTimer = 0, pollTimer = 0, active = false, lastErr = '', backoff = 0;
 const online = () => navigator.onLine !== false;
 function schedulePush(ms = 3000) {
@@ -309,6 +366,7 @@ async function syncNow() {
   if (!token || !KEY) { setStatus(computeStatus()); return; }
   if (!online()) { setStatus('offline'); return; }
   if (busy) { again = true; return; }
+  if (Date.now() < pauseUntil) { setStatus('error', lastErr); schedulePush(pauseUntil - Date.now() + 500); return; }
   busy = true; setStatus('syncing');
   try {
     await flush();
@@ -317,7 +375,7 @@ async function syncNow() {
       let head = await getHead();
       if (head && head.commit !== st.head) await pull(head);
       if (!dirty.size && !(await hasLocalBlobsToSend())) { ok = true; break; }
-      if (!head) { await createBranch(); head = await getHead(); if (!head) throw new Error('branche'); await pull(head); }
+      if (!head) { head = await createBranch(); if (!head) throw new Error('branche'); await pull(head); }
       ok = await push(head);
       if (!ok) await new Promise((r) => setTimeout(r, 300 + attempt * 400));
     }
@@ -325,7 +383,12 @@ async function syncNow() {
     setStatus(dirty.size ? 'pending' : 'synced');
   } catch (e) {
     console.warn('Synchro', e);
-    if (!online() || e instanceof TypeError) setStatus('offline');
+    if (!online() || e instanceof TypeError) { setStatus('offline'); if (online()) schedulePush(15000); }
+    else if (e.limited) {
+      backoff = Math.min(3600000, e.wait || (backoff ? backoff * 2 : 60000)); pauseUntil = Date.now() + backoff;
+      lastErr = `GitHub demande une pause : l’envoi reprend tout seul vers ${new Date(pauseUntil).toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' })}. Garde cette page ouverte, rien n’est perdu.`;
+      setStatus('error', lastErr); schedulePush(backoff + 500);
+    }
     else {
       lastErr = e.status === 401 ? 'Jeton refusé ou expiré : reconnecte cet appareil.' : e.status === 403 ? 'Le jeton n’a pas le droit d’écrire (Contents : Read and write).' : e.status === 404 ? 'Dépôt introuvable avec ce jeton.' : (lastErr || 'Erreur de synchronisation, nouvel essai bientôt.');
       setStatus('error', lastErr);
@@ -423,7 +486,7 @@ async function init(key) {
 N.store = {
   init, get, ensure, put, setObj, tomb, flush, stamp, uid, dev, on, mergeInto,
   blobPut, blobGet, nudge, syncNow, setActive, setToken, disconnect, testToken,
-  hasToken: () => !!token, status: () => status, statusMsg: () => statusMsg, statusText: (s) => STATUS_TEXT[s || status] || '',
+  hasToken: () => !!token, status: () => status, statusMsg: () => statusMsg, statusText: (s) => ((s || status) === 'syncing' && toSend > 1 ? `Envoi ${sent} / ${toSend}` : STATUS_TEXT[s || status] || ''),
   repo, setRepo: (r) => { cfg.repo = r; saveCfg(); }, lastSync: () => cfg.lastSync || 0, get branch() { return BRANCH; }, setProfile,
   exportAll, importAll, allDocPaths: () => idbKeys('docs'),
   _debug: () => ({ st, dirty: [...dirty] })
