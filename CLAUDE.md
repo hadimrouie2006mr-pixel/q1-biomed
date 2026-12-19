@@ -55,7 +55,6 @@ python3 -m http.server 8000 --directory /tmp/q1/site
 ```
 
 Ouvrir http://localhost:8000 et entrer `test`.
-Erreur console connue, sans effet visible : `endBoot` appelle `remove()` sur un squelette déjà retiré.
 
 ## Publier
 
