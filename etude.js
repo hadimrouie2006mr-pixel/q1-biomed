@@ -1,7 +1,7 @@
 /* Étude guidée : lire une page de fiche, puis QCM sur cette page (page cachée), correction immédiate, bilan.
    Données : D.etude[<id du PDF>] = { titre, pages: { "<n° de page>": [ { q, c: [bonne, fausse, fausse, fausse], e } ] } }
    (la 1re proposition est la bonne ; l'ordre est mélangé à l'affichage).
-   Progrès gardé sur l'appareil (localStorage « q1biomed.etude »). Styles : etude.css. */
+   Progrès gardé sur l'appareil, en double : localStorage « q1biomed.etude » + IndexedDB « q1etude ». Styles : etude.css. */
 (() => {
   'use strict';
   const STORE = 'q1biomed.etude';
@@ -28,8 +28,58 @@
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', redo: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'
   };
 
-  const load = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch (_) { return {}; } };
-  const save = (all) => { try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (_) {} };
+  /* ---------- Sauvegarde du progrès ----------
+     L'iPad peut refuser d'écrire dans localStorage (stockage plein ou indisponible) : les réponses se perdaient sans rien dire.
+     Le progrès vit donc en mémoire (MEM) et part à chaque réponse vers deux endroits, localStorage et IndexedDB.
+     « u » = date de la dernière écriture d'une fiche : la copie la plus récente gagne. Si les deux refusent, on prévient et on réessaie. */
+  const MEM = {};
+  let okLs = true, okDb = true, dbp = null, essai = 0, relance = 0;
+  const lireLs = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch (_) { return {}; } };
+  const prendre = (src) => { let neuf = false; for (const [id, m] of Object.entries(src || {})) if (m && m.res && (!MEM[id] || (m.u || 0) > (MEM[id].u || 0))) { MEM[id] = m; neuf = true; } return neuf; };
+  const load = () => { prendre(lireLs()); return MEM; };
+  const base = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('q1etude', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => { const d = r.result; d.onclose = () => { dbp = null; }; d.onversionchange = () => { d.close(); dbp = null; }; res(d); };
+    r.onerror = r.onblocked = () => rej(r.error);
+  }));
+  const delai = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('délai')), 4000))]);
+  const lireDb = async () => { const d = await base(); return new Promise((res, rej) => { const g = d.transaction('kv', 'readonly').objectStore('kv').get('progres'); g.onsuccess = () => res(g.result); g.onerror = () => rej(g.error); }); };
+  const ecrireDb = async () => {
+    const d = await base();
+    return new Promise((res, rej) => {
+      const t = d.transaction('kv', 'readwrite'), s = t.objectStore('kv'), g = s.get('progres');
+      g.onsuccess = () => { prendre(g.result); try { s.put(MEM, 'progres'); } catch (_) { t.abort(); } };
+      t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error);
+    });
+  };
+  const tient = () => { const l = lireLs(); return Object.keys(MEM).every((id) => l[id] && (l[id].u || 0) >= (MEM[id].u || 0)); };
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify(MEM)); } catch (_) {}
+    const n = ++essai;
+    delai(ecrireDb()).catch(() => { dbp = null; return delai(ecrireDb()); }).then(() => true, () => { dbp = null; return false; }).then((ok) => {
+      if (n !== essai) return; // une réponse plus récente est déjà partie
+      okDb = ok; okLs = tient(); // relu après coup : une écriture acceptée peut encore être annulée
+      clearTimeout(relance); if (enPanne()) relance = setTimeout(save, 5000);
+      alerte();
+    });
+  }
+  const enPanne = () => !okLs && !okDb;
+  // Bandeau sous la barre du haut tant que rien ne s'enregistre
+  function alerte() {
+    const w = S && root && root.querySelector('.et-wrap'); if (!w) return;
+    const a = w.querySelector('.et-alerte');
+    if (!enPanne()) { if (a) a.remove(); return; }
+    if (!a) w.querySelector('.et-top').after(el('p', { class: 'et-alerte', role: 'alert' }, 'Tes réponses ne s’enregistrent pas sur cet appareil. Garde cette page ouverte, le site réessaie tout seul. Vérifie aussi qu’il reste de la place de stockage.'));
+  }
+  // Au démarrage : reprendre la copie la plus récente, puis remettre les deux au même niveau
+  load();
+  delai(lireDb()).catch(() => { dbp = null; return null; }).then((v) => {
+    const neuf = prendre(v);
+    if (Object.keys(load()).length) save();
+    if (neuf) window.dispatchEvent(new Event('q1etude'));
+  });
+  document.addEventListener('visibilitychange', () => { if (enPanne()) save(); });
   const shuffle = (n) => { const a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const mins = (ms) => Math.max(1, Math.round(ms / 60000));
 
@@ -40,8 +90,8 @@
   const allItems = (data) => Object.keys(data.pages).map(Number).sort((a, b) => a - b)
     .flatMap((pg) => data.pages[pg].map((_, qi) => ({ page: pg, qi })));
   const qOf = (it) => S.data.pages[it.page][it.qi];
-  const mine = () => { const all = load(); return all[S.p.id] || (all[S.p.id] = { res: {}, pos: 0, t: 0 }); };
-  const persist = (fn) => { const all = load(); const m = all[S.p.id] || { res: {}, pos: 0, t: 0 }; fn(m); all[S.p.id] = m; save(all); };
+  const mine = () => load()[S.p.id] || { res: {}, pos: 0, t: 0 };
+  const persist = (fn) => { const all = load(); const m = all[S.p.id] || { res: {}, pos: 0, t: 0 }; fn(m); m.u = Math.max(Date.now(), (m.u || 0) + 1); all[S.p.id] = m; save(); };
   const tick = () => { const now = Date.now(); const dt = Math.min(now - S.since, 5 * 60000); S.since = now; persist((m) => { m.t = (m.t || 0) + dt; }); };
 
   /* ---------- Ouverture / fermeture ---------- */
@@ -239,7 +289,7 @@
     else if (S.view === 'peek') kids = viewLire(S.peekFrom === 'bilan' ? { page: S.peekPage } : S.queue[S.idx]);
     else kids = viewLire(null);
     const wrap = el('div', { class: 'et-wrap et-v-' + S.view }, kids);
-    root.replaceChildren(wrap);
+    root.replaceChildren(wrap); alerte();
     if (!reduce()) wrap.classList.add('et-fade');
     const f = root.querySelector('.et-main, .et-opt'); if (f && S.view !== 'qcm') f.focus({ preventScroll: true });
   }

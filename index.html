@@ -1483,7 +1483,10 @@ function closeReader(fromHash) {
   drawFab();
 }
 $('#rclose').addEventListener('click', () => closeReader(false));
-$('#retude').addEventListener('click', () => { const p = cur, data = etudeFor(p); if (!p || !doc || !data) return; Q1Etude.open({ p, doc, data, page: curPg, onClose: (pg) => { if (cur === p && doc) toPage(pg, true); } }); });
+// La page « Étude guidée » reste sous le lecteur PDF : on remet sa progression à jour
+const majEtude = () => { if (shownTab !== 'etude' || document.body.classList.contains('et-open')) return; const y = window.scrollY; show('etude'); window.scrollTo(0, y); };
+window.addEventListener('q1etude', majEtude);
+$('#retude').addEventListener('click', () => { const p = cur, data = etudeFor(p); if (!p || !doc || !data) return; Q1Etude.open({ p, doc, data, page: curPg, onClose: (pg) => { if (cur === p && doc) toPage(pg, true); majEtude(); } }); });
 $('#rannot').addEventListener('click', () => { const p = cur; if (!p || !window.Q1Notes) return; Q1Notes.annotSitePdf(p, () => closeReader(true)); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#reader').hidden && !$('#reader').classList.contains('mo-close') && !document.querySelector('.nb-backdrop:not(.mo-close)')) closeReader(false); });
 $('#zin').addEventListener('click', () => { if (doc) { zoom = Math.min(zoom * 1.25, 3); zInfo(); layout(true); } });
