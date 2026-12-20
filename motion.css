@@ -93,6 +93,12 @@ html.booting .skel, .skel.out { display: flex; }
   .mo-beat { animation: moBeat .6s var(--bounce); }
   @keyframes moBeat { 0% { transform: scale(1); } 35% { transform: scale(1.045); } 70% { transform: scale(.99); } 100% { transform: none; } }
   .pomo-dial .arc { transition: stroke-dashoffset 1s linear; }
+  .pomo.full, .pomo.full.mo-open { animation: pomoPlein .4s cubic-bezier(.2,.8,.2,1) both; transform-origin: center; }
+  @keyframes pomoPlein { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+  .pomo.full { transition: background-color .6s; }
+  .pomo.full :is(.pbtn, .pomo-blocs) { transition: opacity .4s, transform .15s; }
+  .pomo.full .pomo-dial { transition: transform .6s cubic-bezier(.2,.8,.2,1); }
+  .pomo.full.calme .pomo-dial { transform: translate(var(--dx, 0), var(--dy, 0)); }
 
   /* 5. Ouvrir un cahier : la couverture pivote (perspective), une page lignée apparaît derrière */
   .nb-tile-open.mo-book { perspective: 700px; z-index: 2; }

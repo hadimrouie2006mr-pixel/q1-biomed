@@ -845,7 +845,8 @@ function pageToday() {
   // ---- Minuteur
   const r0 = remaining();
   const timer = card('bt-timer bt-small',
-    h('div', { class: 'bt-head' }, h('span', { class: 'bt-k' }, 'Minuteur'), h('span', { class: 'bt-dot', 'aria-hidden': 'true' })),
+    h('div', { class: 'bt-head' }, h('span', { class: 'bt-k' }, 'Minuteur'), h('span', { class: 'bt-dot', 'aria-hidden': 'true' }),
+      h('button', { class: 'bt-plein', type: 'button', 'aria-label': 'Minuteur en plein écran', title: 'Plein écran', onclick: pomoEntrer }, svgEl(PI.full))),
     h('div', { class: 'bt-trow' }, timerRing(),
       h('button', { class: 'bt-time num', type: 'button', 'aria-label': 'Ouvrir le minuteur', onclick: () => openPomo(false) }, mmss(r0))),
     h('button', { class: 'bt-go', type: 'button', onclick: () => { if (pomo.running) pomoPause(); else pomoStart(); } }, 'Démarrer'));
@@ -1518,13 +1519,17 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme
 applyTheme();
 
 /* ---------- Minuteur (Pomodoro) ---------- */
-const POMO_KEY = 'q1biomed.pomo', LEN = { focus: 25, short: 5, long: 15 };
+// Deux rythmes au choix ; LEN contient les durées (en minutes) du rythme en cours
+const POMO_KEY = 'q1biomed.pomo', RYTHMES = { 25: { focus: 25, short: 5, long: 15 }, 50: { focus: 50, short: 10, long: 20 } }, LEN = { ...RYTHMES[25] };
 const PLABEL = { focus: 'Concentration', short: 'Petite pause', long: 'Grande pause' };
 let pomo = (() => { try { return JSON.parse(localStorage.getItem(POMO_KEY)) || null; } catch (_) { return null; } })() || {};
-pomo = Object.assign({ phase: 'focus', running: false, endAt: 0, left: LEN.focus * 60, mat: 'Bio', done: 0, stats: {} }, pomo);
+pomo = Object.assign({ phase: 'focus', running: false, endAt: 0, left: LEN.focus * 60, mat: 'Bio', done: 0, stats: {}, len: 25, jour: '' }, pomo);
+if (!RYTHMES[pomo.len]) pomo.len = 25;
+Object.assign(LEN, RYTHMES[pomo.len]);
 const savePomo = () => { try { localStorage.setItem(POMO_KEY, JSON.stringify(pomo)); } catch (_) {} };
 const weekKey = () => { const d = P(nowL()); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return d.toLocaleDateString('sv-SE'); };
 const remaining = () => pomo.running ? Math.max(0, Math.round((pomo.endAt - Date.now()) / 1000)) : pomo.left;
+const pomoNeuf = () => !pomo.running && pomo.left === LEN[pomo.phase] * 60; // bloc pas encore commencé
 const mmss = (s) => String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
 let audioCtx = null;
 const beep = () => { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); [0, .35, .7].forEach((t) => { const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = 880; g.gain.setValueAtTime(.0001, audioCtx.currentTime + t); g.gain.exponentialRampToValueAtTime(.25, audioCtx.currentTime + t + .02); g.gain.exponentialRampToValueAtTime(.0001, audioCtx.currentTime + t + .28); o.connect(g).connect(audioCtx.destination); o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + .3); }); } catch (_) {} };
@@ -1537,11 +1542,13 @@ function pomoNext() {
   // fin de session : petite pulsation de la carte du minuteur
   if (window.Q1Motion) requestAnimationFrame(() => document.querySelectorAll('.bt-timer, #pomo:not([hidden]), #pomoMini:not([hidden]), #pomoFab:not([hidden])').forEach((el) => Q1Motion.pop(el, 'mo-beat')));
   closeTimerNote();
-  notify(pomo.phase === 'focus' ? 'Pause terminée' : 'Bloc terminé, bravo', { body: pomo.phase === 'focus' ? 'On reprend : 25 min de concentration. Touche pour ouvrir le minuteur.' : `Pause de ${LEN[pomo.phase]} min. Touche pour la lancer.`, tag: 'q1-pomo-fin', silent: false, vibrate: [200, 100, 200], requireInteraction: true });
+  notify(pomo.phase === 'focus' ? 'Pause terminée' : 'Bloc terminé, bravo', { body: pomo.phase === 'focus' ? `On reprend : ${LEN.focus} min de concentration. Touche pour ouvrir le minuteur.` : `Pause de ${LEN[pomo.phase]} min. Touche pour la lancer.`, tag: 'q1-pomo-fin', silent: false, vibrate: [200, 100, 200], requireInteraction: true });
 }
 function pomoStart() {
   try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume && audioCtx.resume(); } catch (_) {}
   try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (_) {}
+  const jour = nowL().slice(0, 10);
+  if (pomo.phase === 'focus' && pomoNeuf() && pomo.jour !== jour) { pomo.done = 0; pomo.jour = jour; } // le cycle de 4 blocs repart chaque jour
   pomo.running = true; pomo.endAt = Date.now() + pomo.left * 1000; savePomo(); drawPomo();
 }
 function pomoPause() { pomo.left = remaining(); pomo.running = false; savePomo(); closeTimerNote(); drawPomo(); }
@@ -1549,6 +1556,16 @@ function pomoReset() {
   closeTimerNote();
   if (pomo.phase === 'focus') credit(Math.floor((LEN.focus * 60 - remaining()) / 60));
   pomo.running = false; pomo.phase = 'focus'; pomo.left = LEN.focus * 60; savePomo(); drawPomo();
+}
+// Passer : seules les minutes vraiment faites comptent, et le bloc n'est pas marqué comme terminé
+function pomoSkip() {
+  closeTimerNote();
+  if (pomo.phase === 'focus') { credit(Math.floor((LEN.focus * 60 - remaining()) / 60)); pomo.phase = 'short'; } else pomo.phase = 'focus';
+  pomo.running = false; pomo.left = LEN[pomo.phase] * 60; savePomo(); drawPomo();
+}
+function pomoRythme(m) {
+  if (!pomoNeuf() || !RYTHMES[m]) return;
+  pomo.len = m; Object.assign(LEN, RYTHMES[m]); pomo.left = LEN[pomo.phase] * 60; savePomo(); drawPomo();
 }
 // Mini minuteur visible par-dessus le lecteur PDF et l'éditeur de cahier, pendant un bloc
 const pomoMini = h('button', { class: 'pomo-mini', id: 'pomoMini', type: 'button', hidden: true, onclick: () => openPomo(true) });
@@ -1576,30 +1593,109 @@ function dial(r, total) {
   const C = 2 * Math.PI * 54, col = pomo.phase === 'focus' ? 'var(--focus)' : 'var(--ok)';
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 120 120'); s.setAttribute('aria-hidden', 'true');
   s.innerHTML = `<circle cx="60" cy="60" r="54" fill="none" stroke="var(--pill)" stroke-width="4"/><circle class="arc" cx="60" cy="60" r="54" fill="none" stroke="${col}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - r / total)).toFixed(1)}"/>`;
-  return h('div', { class: 'pomo-dial' + (pomo.phase === 'focus' ? '' : ' brk') }, s, h('div', { class: 'in' }, h('span', { class: 'pomo-time num', role: 'timer', 'aria-label': (pomo.phase === 'focus' ? '' : 'Pause, ') + mmss(r) + ' restantes' }, mmss(r))));
+  return h('div', { class: 'pomo-dial' + (pomo.phase === 'focus' ? '' : ' brk') }, s, h('div', { class: 'in' }, pomoPlein() ? h('span', { class: 'pomo-phase' }, PLABEL[pomo.phase]) : null, h('span', { class: 'pomo-time num', role: 'timer', 'aria-label': (pomo.phase === 'focus' ? '' : 'Pause, ') + mmss(r) + ' restantes' }, mmss(r)),
+    pomoPlein() ? h('span', { class: 'fin' }, pomo.running ? 'Fin à ' + heureFin() : (r === total ? apres() : 'En pause')) : null));
 }
-const PI = { stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>', play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>', pause: '<path d="M8 5v14M16 5v14"/>', skip: '<path d="M6 6l9 6-9 6z" fill="currentColor" stroke="none"/><path d="M18 6v12"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>' };
+const apres = () => pomo.phase === 'focus' ? `puis ${pomo.done % 4 === 3 ? LEN.long : LEN.short} min de pause` : `puis ${LEN.focus} min de concentration`;
+const heureFin = () => { const d = new Date(pomo.endAt); return d.getHours() + ' h ' + String(d.getMinutes()).padStart(2, '0'); };
+// Les 4 blocs du cycle avant la grande pause
+function blocs() {
+  const fini = pomo.phase === 'long' ? 4 : pomo.done % 4, focus = pomo.phase === 'focus';
+  return h('div', { class: 'pomo-blocs' }, h('span', { class: 'pts', 'aria-hidden': 'true' }, ...[0, 1, 2, 3].map((i) => h('i', { class: i < fini ? 'ok' : (focus && i === fini ? 'act' : '') }))),
+    focus ? `Bloc ${fini + 1} sur 4` : `${fini} bloc${fini > 1 ? 's' : ''} sur 4`);
+}
+function rythmes() {
+  return h('div', { class: 'pomo-rythme', role: 'group', 'aria-label': 'Durée du bloc' }, ...Object.keys(RYTHMES).map((m) => h('button', { type: 'button', 'aria-pressed': String(+m === pomo.len), onclick: () => pomoRythme(+m) }, m + ' min')));
+}
+const PI = { stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>', play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>', pause: '<path d="M8 5v14M16 5v14"/>', skip: '<path d="M6 6l9 6-9 6z" fill="currentColor" stroke="none"/><path d="M18 6v12"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', full: '<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>', mini: '<path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/>' };
 const pBtn = (ic, lab, fn, cls) => h('button', { class: 'pbtn' + (cls ? ' ' + cls : ''), type: 'button', 'aria-label': lab, title: lab, onclick: fn }, svgEl(PI[ic]));
 function drawPomo() {
   drawFab();
   const box = $('#pomo'); if (box.hidden) return;
-  const r = remaining(), total = LEN[pomo.phase] * 60, key = pomo.phase + (pomo.running ? 1 : (r === total ? 'f' : 0));
+  const r = remaining(), total = LEN[pomo.phase] * 60, plein = pomoPlein(), neuf = r === total && !pomo.running,
+    key = pomo.phase + (pomo.running ? 1 : (neuf ? 'f' : 0)) + pomo.len + (plein ? 'p' : '');
   // chaque seconde : on ne met à jour que le chiffre et l'arc (le focus clavier reste sur le bouton)
   if (box.dataset.k === key && box.querySelector('.pomo-time')) {
     const t = box.querySelector('.pomo-time'); t.textContent = mmss(r); t.setAttribute('aria-label', (pomo.phase === 'focus' ? '' : 'Pause, ') + mmss(r) + ' restantes');
     box.querySelector('.arc').setAttribute('stroke-dashoffset', (2 * Math.PI * 54 * (1 - r / total)).toFixed(1)); return;
   }
-  box.dataset.k = key;
-  box.replaceChildren(
-    pBtn('close', 'Fermer le minuteur', () => { closePomo(); }, 'pclose'),
+  const dedans = box.contains(document.activeElement);
+  box.dataset.k = key; box.classList.toggle('pause', pomo.phase !== 'focus');
+  box.replaceChildren(...[
+    plein ? pBtn('mini', 'Quitter le plein écran', pomoSortir, 'pclose') : pBtn('full', 'Plein écran', pomoEntrer, 'pfull'),
+    plein ? null : pBtn('close', 'Fermer le minuteur', () => { closePomo(); }, 'pclose'),
     dial(r, total),
+    plein ? blocs() : null,
+    neuf && pomo.phase === 'focus' ? rythmes() : null,
     h('div', { class: 'pomo-actions' },
       pBtn('stop', 'Arrêter', pomoReset),
-      pomo.running ? pBtn('pause', 'Pause', pomoPause, 'main') : pBtn('play', r === total ? 'Démarrer' : 'Reprendre', pomoStart, 'main'),
-      pBtn('skip', 'Passer', () => { pomo.left = 0; pomo.running = false; pomoNext(); drawPomo(); })));
+      pomo.running ? pBtn('pause', 'Pause', pomoPause, 'main') : pBtn('play', neuf ? 'Démarrer' : 'Reprendre', pomoStart, 'main'),
+      pBtn('skip', 'Passer', pomoSkip))].filter(Boolean));
+  if (dedans || plein) box.querySelector('.pbtn.main').focus({ preventScroll: true }); // les boutons viennent d'être recréés
+  if (plein) { pomoReveil(); pomoVeille(); }
 }
+/* ---------- Minuteur en plein écran ----------
+   Le minuteur couvre toute la page, et on demande en plus le vrai plein écran au navigateur.
+   Là où il n'existe pas (iPhone), la page couverte suffit. L'écran reste allumé pendant un bloc,
+   et les boutons s'effacent après 4 s sans bouger. */
+const ecranPlein = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+let pomoNatif = false, pomoSeul = false, pomoCalme = 0, pomoSorti = 0, pomoVerrou = null, pomoDemande = false, pomoInertes = [];
+function pomoPlein() { return $('#pomo').classList.contains('full'); }
+function quitterEcranPlein() { try { const p = (document.exitFullscreen || document.webkitExitFullscreen).call(document); if (p && p.catch) p.catch(() => {}); } catch (_) {} }
+function pomoEntrer() {
+  const b = $('#pomo'); if (pomoPlein()) return;
+  pomoSeul = b.hidden || b.classList.contains('mo-close'); // ouvert directement : rien à retrouver en sortant
+  b.classList.add('full'); b.setAttribute('aria-modal', 'true');
+  for (let n = b; n && n !== document.body; n = n.parentElement) for (const x of n.parentElement.children) if (x !== n && !x.inert && !/^(SCRIPT|STYLE|LINK)$/.test(x.tagName)) { x.inert = true; pomoInertes.push(x); }
+  const e = document.documentElement, f = e.requestFullscreen || e.webkitRequestFullscreen;
+  if (f && !ecranPlein()) {
+    pomoNatif = true;
+    try { const p = f.call(e); if (p && p.then) p.then(() => { if (!pomoPlein() && ecranPlein()) quitterEcranPlein(); }, () => { pomoNatif = false; }); } catch (_) { pomoNatif = false; }
+  }
+  if (pomoSeul) openPomo(false); else drawPomo();
+}
+function pomoSortir() {
+  const b = $('#pomo'); if (!pomoPlein()) return;
+  b.classList.remove('full', 'calme'); b.removeAttribute('aria-modal'); clearTimeout(pomoCalme);
+  pomoInertes.forEach((x) => { x.inert = false; }); pomoInertes = [];
+  if (pomoNatif && ecranPlein()) quitterEcranPlein();
+  pomoNatif = false; pomoSorti = Date.now(); pomoVeille();
+  if (pomoSeul) { b.hidden = true; b.classList.remove('over', 'mo-open'); $('#pomoFab').setAttribute('aria-expanded', 'false'); drawFab(); } else drawPomo();
+}
+function pomoReveil() {
+  const b = $('#pomo'); b.classList.remove('calme'); clearTimeout(pomoCalme);
+  if (pomoPlein() && pomo.running) pomoCalme = setTimeout(() => {
+    if (!pomoPlein() || !pomo.running) return;
+    const c = b.querySelector('.pomo-dial').getBoundingClientRect(); // boutons effacés : le cadran se recentre
+    b.style.setProperty('--dx', (innerWidth / 2 - c.left - c.width / 2).toFixed(0) + 'px'); b.style.setProperty('--dy', (innerHeight / 2 - c.top - c.height / 2).toFixed(0) + 'px');
+    b.classList.add('calme');
+  }, 4000);
+}
+async function pomoVeille() {
+  const veut = () => pomoPlein() && pomo.running && !document.hidden;
+  if (!veut()) { if (pomoVerrou) { const v = pomoVerrou; pomoVerrou = null; v.release().catch(() => {}); } return; }
+  if (pomoVerrou || pomoDemande || !navigator.wakeLock) return;
+  pomoDemande = true;
+  try { const v = await navigator.wakeLock.request('screen'); if (veut()) { pomoVerrou = v; v.addEventListener('release', () => { if (pomoVerrou === v) pomoVerrou = null; }); } else v.release().catch(() => {}); } catch (_) {}
+  pomoDemande = false;
+}
+['fullscreenchange', 'webkitfullscreenchange'].forEach((n) => document.addEventListener(n, () => { if (pomoNatif && !ecranPlein()) pomoSortir(); }));
+{ let x = -1, y = -1; const b = $('#pomo');
+  b.addEventListener('pointermove', (e) => { if (!pomoPlein() || (e.clientX === x && e.clientY === y)) return; x = e.clientX; y = e.clientY; pomoReveil(); });
+  b.addEventListener('pointerdown', () => { if (pomoPlein()) pomoReveil(); }); }
+window.addEventListener('resize', () => { if (pomoPlein()) pomoReveil(); });
+// Clavier : Espace (démarrer ou pause), F (plein écran), Échap. En petit, seulement si le minuteur a le focus.
+window.addEventListener('keydown', (e) => {
+  const b = $('#pomo'), plein = pomoPlein();
+  if (b.hidden || b.classList.contains('mo-close') || e.ctrlKey || e.metaKey || e.altKey || (!plein && !b.contains(document.activeElement))) return;
+  const k = e.key.toLowerCase(), pris = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+  if (plein) { e.stopImmediatePropagation(); pomoReveil(); }
+  if (k === 'escape') { pris(); if (plein) pomoSortir(); else if (Date.now() - pomoSorti > 400) closePomo(); }
+  else if (k === 'f' && !e.repeat) { pris(); if (plein) pomoSortir(); else pomoEntrer(); }
+  else if (k === ' ' && !e.repeat && !(e.target.closest && e.target.closest('button'))) { pris(); if (pomo.running) pomoPause(); else pomoStart(); }
+}, true);
 function openPomo(over) { const b = $('#pomo'); if (over) b.classList.add('over'); if (window.Q1Motion) Q1Motion.show(b); else b.hidden = false; $('#pomoFab').setAttribute('aria-expanded', 'true'); drawPomo(); }
-function closePomo() { const b = $('#pomo'); $('#pomoFab').setAttribute('aria-expanded', 'false'); const fin = () => { if (b.hidden) b.classList.remove('over'); }; if (window.Q1Motion) Q1Motion.hide(b, fin); else { b.hidden = true; fin(); } }
+function closePomo() { const b = $('#pomo'); pomoSortir(); if (b.hidden) return; $('#pomoFab').setAttribute('aria-expanded', 'false'); const fin = () => { if (b.hidden) b.classList.remove('over'); }; if (window.Q1Motion) Q1Motion.hide(b, fin); else { b.hidden = true; fin(); } }
 $('#pomoFab').addEventListener('click', () => { const b = $('#pomo'); if (b.hidden || b.classList.contains('mo-close')) openPomo(false); else closePomo(); });
 /* Notification du minuteur quand on quitte le site : heure de fin + minutes restantes (mise à jour chaque minute tant que le téléphone laisse tourner la page). */
 const swReg = () => ('serviceWorker' in navigator ? navigator.serviceWorker.getRegistration() : Promise.resolve(null)).catch(() => null);
@@ -1623,7 +1719,7 @@ function closeTimerNote() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) showTimerNote();
-  else { closeTimerNote(); if (pomo.running && remaining() <= 0) { pomo.left = 0; pomoNext(); } drawPomo(); }
+  else { closeTimerNote(); if (pomo.running && remaining() <= 0) { pomo.left = 0; pomoNext(); } drawPomo(); pomoVeille(); }
 });
 window.addEventListener('pagehide', showTimerNote);
 setInterval(() => {
