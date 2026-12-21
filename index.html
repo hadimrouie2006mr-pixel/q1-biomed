@@ -1779,6 +1779,8 @@ function start() {
   prepare(); $('#brandsub').textContent = 'BA1 sciences biomédicales · ' + PROF.groupe; document.documentElement.dataset.profil = PROF.id || 'principal'; buildTabs(); $('#avatar').textContent = (String(PROF.nom || '?').trim()[0] || '?').toUpperCase(); netState(); $('#pomoFab').hidden = false; drawFab(); cacheForOffline();
   if (D.maj) $('#maj').textContent = 'Mis à jour le ' + new Date(D.maj).toLocaleString('fr-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   if (window.Q1Notes && Q1Notes.boot) Q1Notes.boot({ key: KEY, pdfs: () => pdfs, decrypt, fetchBuf: fetchEnc, profile: PROF.id });
+  // Étude guidée : progression synchronisée entre appareils, seulement pour le profil principal (Hadi)
+  if (!PROF.id && window.Q1Notes && Q1Notes.ready && window.Q1Etude && Q1Etude.synchro) Q1Notes.ready.then(() => Q1Etude.synchro(Q1Notes.store)).catch(() => {});
   $('#lock').hidden = true; $('#app').hidden = false; route(); updateBadge();
   endBoot();
 }

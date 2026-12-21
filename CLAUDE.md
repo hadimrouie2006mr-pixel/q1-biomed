@@ -13,7 +13,7 @@ En français, court et direct. Commencer par l'action, finir par une seule proch
 1. Ne jamais mettre dans le dépôt un mot de passe, un jeton, un PDF ou un JSON de données non chiffré.
 2. Ne pas modifier à la main `data.enc`, `cfg.json`, `pdf/` et `ayah/` : un agent planifié les régénère avec `tools/build.py`. Changer `cfg.json` casserait l'accès sur tous les appareils.
 3. Ne pas toucher à la branche `notes` : elle contient les cahiers synchronisés (chiffrés).
-4. Ne pas changer le format des traits, des cahiers ou de la synchro sans migration : des notes existent déjà.
+4. Ne pas changer le format des traits, des cahiers ou de la synchro sans migration : des notes existent déjà. La même synchro porte aussi `notes/_etude.enc`, la progression de l'étude guidée du profil principal (voir `etude.js`).
 
 ## Fichiers
 

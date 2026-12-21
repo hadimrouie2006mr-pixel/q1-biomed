@@ -1,7 +1,8 @@
 /* Étude guidée : lire une page de fiche, puis QCM sur cette page (page cachée), correction immédiate, bilan.
    Données : D.etude[<id du PDF>] = { titre, pages: { "<n° de page>": [ { q, c: [bonne, fausse, fausse, fausse], e } ] } }
    (la 1re proposition est la bonne ; l'ordre est mélangé à l'affichage).
-   Progrès gardé sur l'appareil, en double : localStorage « q1biomed.etude » + IndexedDB « q1etude ». Styles : etude.css. */
+   Progrès gardé sur l'appareil, en double : localStorage « q1biomed.etude » + IndexedDB « q1etude ». Styles : etude.css.
+   Profil principal (Hadi) : synchronisé entre appareils par la synchro des cahiers, document notes/_etude.enc (voir plus bas). */
 (() => {
   'use strict';
   const STORE = 'q1biomed.etude';
@@ -80,6 +81,74 @@
     if (neuf) window.dispatchEvent(new Event('q1etude'));
   });
   document.addEventListener('visibilitychange', () => { if (enPanne()) save(); });
+
+  /* ---------- Synchro entre appareils ----------
+     Passe par la synchro des cahiers (même jeton GitHub, même branche, tout chiffré) : un document de plus,
+     notes/_etude.enc = { fiches: { <fiche>: { id, t, d, pos, tps, z } }, rep: { <fiche>|<page:q>: { id, t, d, ok } } }.
+     Les cahiers ne le voient pas (ils ne lisent que ce que liste leur index). Chaque réponse garde sa date (m.rt) :
+     deux appareils qui avancent sur la même fiche se complètent, la réponse la plus récente gagne. La position
+     (pos) suit l'appareil utilisé en dernier. z = date de « Tout recommencer » : les réponses plus anciennes sont oubliées. */
+  const SYNC = 'notes/_etude.enc';
+  let sto = null, versT = 0;
+  const tRep = (m, k) => (m.rt && m.rt[k]) || m.u || 0;
+  function versDoc(doc) { // ce qui est plus récent ici part dans le document
+    let neuf = false;
+    doc.fiches = doc.fiches || {}; doc.rep = doc.rep || {};
+    for (const [f, m] of Object.entries(MEM)) {
+      if (!m || !m.res) continue;
+      const F = doc.fiches[f];
+      if (!F || (m.u || 0) > (F.t || 0)) { doc.fiches[f] = { id: f, t: m.u || 0, d: sto.dev, pos: m.pos || 0, tps: m.t || 0, z: m.z || 0 }; neuf = true; }
+      for (const [k, ok] of Object.entries(m.res)) {
+        const id = f + '|' + k, t = tRep(m, k), R = doc.rep[id];
+        if (!R || t > (R.t || 0)) { doc.rep[id] = { id, t, d: sto.dev, ok: !!ok }; neuf = true; }
+      }
+    }
+    return neuf;
+  }
+  function deDoc(doc) { // ce qui est plus récent dans le document revient ici
+    const vus = new Set();
+    for (const F of Object.values(doc.fiches || {})) {
+      if (!F || !F.id || F.gone) continue;
+      const m = MEM[F.id] || { res: {}, pos: 0, t: 0, u: 0 };
+      m.rt = m.rt || {};
+      if ((F.z || 0) > (m.z || 0)) { for (const k of Object.keys(m.res)) if (tRep(m, k) <= F.z) { delete m.res[k]; delete m.rt[k]; } m.z = F.z; vus.add(F.id); }
+      if ((F.t || 0) > (m.u || 0)) { m.pos = F.pos || 0; m.u = F.t; vus.add(F.id); }
+      if ((F.tps || 0) > (m.t || 0)) { m.t = F.tps; vus.add(F.id); }
+      MEM[F.id] = m;
+    }
+    for (const R of Object.values(doc.rep || {})) {
+      if (!R || !R.id || R.gone) continue;
+      const i = R.id.indexOf('|'), f = R.id.slice(0, i), k = R.id.slice(i + 1), m = MEM[f];
+      if (!m || (R.t || 0) <= (m.z || 0)) continue;
+      if (!(k in m.res) || (R.t || 0) > tRep(m, k)) { m.res[k] = !!R.ok; (m.rt = m.rt || {})[k] = R.t; if ((R.t || 0) > (m.u || 0)) m.u = R.t; vus.add(f); }
+    }
+    return vus.size > 0;
+  }
+  // Envoi groupé : au plus une fois par minute pendant qu'on répond (GitHub limite à 500 envois par heure),
+  // tout de suite en quittant la fiche ou l'app.
+  function versSync(vite) {
+    if (!sto || (!vite && versT)) return; // déjà prévu : on ne repousse pas l'envoi
+    clearTimeout(versT);
+    versT = setTimeout(async () => {
+      versT = 0;
+      try { const doc = await sto.ensure(SYNC, { fiches: {}, rep: {} }); if (versDoc(doc)) { sto.put(SYNC); if (vite && sto.hasToken()) sto.syncNow(); } } catch (_) {}
+    }, vite ? 0 : 60000);
+  }
+  async function depuisSync() {
+    try {
+      const doc = await sto.get(SYNC); if (!doc) return;
+      load();
+      if (deDoc(doc)) { save(); window.dispatchEvent(new Event('q1etude')); }
+      versSync();
+    } catch (_) {}
+  }
+  async function synchro(store) {
+    if (sto || !store || !store.ensure) return;
+    sto = store;
+    sto.on('change', (paths) => { if (paths.includes(SYNC)) depuisSync(); });
+    await depuisSync(); versSync();
+    document.addEventListener('visibilitychange', () => { if (document.hidden) versSync(true); });
+  }
   const shuffle = (n) => { const a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const mins = (ms) => Math.max(1, Math.round(ms / 60000));
 
@@ -91,7 +160,7 @@
     .flatMap((pg) => data.pages[pg].map((_, qi) => ({ page: pg, qi })));
   const qOf = (it) => S.data.pages[it.page][it.qi];
   const mine = () => load()[S.p.id] || { res: {}, pos: 0, t: 0 };
-  const persist = (fn) => { const all = load(); const m = all[S.p.id] || { res: {}, pos: 0, t: 0 }; fn(m); m.u = Math.max(Date.now(), (m.u || 0) + 1); all[S.p.id] = m; save(); };
+  const persist = (fn) => { const all = load(); const m = all[S.p.id] || { res: {}, pos: 0, t: 0 }; fn(m); m.u = Math.max(Date.now(), (m.u || 0) + 1); all[S.p.id] = m; save(); versSync(); };
   const tick = () => { const now = Date.now(); const dt = Math.min(now - S.since, 5 * 60000); S.since = now; persist((m) => { m.t = (m.t || 0) + dt; }); };
 
   /* ---------- Ouverture / fermeture ---------- */
@@ -119,6 +188,7 @@
     tick();
     const page = (S.queue[S.idx] || S.items[S.items.length - 1] || {}).page || 1, cb = S.onClose;
     S.tokens++; S = null;
+    versSync(true); // en quittant : envoyer tout de suite, avant de passer à un autre appareil
     document.body.classList.remove('et-open');
     const done = () => { root.hidden = true; root.classList.remove('et-out'); root.replaceChildren(); };
     if (reduce()) done(); else { root.classList.add('et-out'); setTimeout(done, 260); }
@@ -127,6 +197,7 @@
 
   /* ---------- Rendu d'une page du PDF ---------- */
   async function paint(box, n, maxW, maxH) {
+    if (!S) return; // fiche déjà refermée
     const my = S.tokens;
     try {
       const page = await S.doc.getPage(n); if (!S || my !== S.tokens) return;
@@ -184,7 +255,7 @@
       el('div', { class: 'et-rh' }, el('span', {}, `Page ${pg} de la fiche`), el('button', { class: 'et-link et-zoom', type: 'button', 'aria-pressed': String(!!S.big), onclick: () => { S.big = !S.big; render(); } }, S.big ? 'Page entière' : 'Agrandir')),
       pageBox);
     const body = el('div', { class: 'et-body et-lire' }, main, side);
-    requestAnimationFrame(() => { const r = pageBox.getBoundingClientRect(); const wide = window.innerWidth > 820; paint(pageBox, pg, Math.max(240, r.width - 4) * (S.big && !wide ? 1.7 : 1), wide && !S.big ? Math.max(320, r.height - 4) : 0); });
+    requestAnimationFrame(() => { if (!S) return; const r = pageBox.getBoundingClientRect(); const wide = window.innerWidth > 820; paint(pageBox, pg, Math.max(240, r.width - 4) * (S.big && !wide ? 1.7 : 1), wide && !S.big ? Math.max(320, r.height - 4) : 0); });
     pageBox.addEventListener('dblclick', () => { S.big = !S.big; render(); });
     return [topBar(peek ? 'Relecture' : 'Lecture'), body, foot];
   }
@@ -235,7 +306,7 @@
   function pick(ci) {
     if (S.picked !== null || S.view !== 'qcm') return;
     S.picked = ci; const it = S.queue[S.idx], ok = ci === 0;
-    persist((m) => { m.res[key(it)] = ok; });
+    persist((m) => { m.res[key(it)] = ok; (m.rt = m.rt || {})[key(it)] = Date.now(); });
     render();
     const b = document.getElementById('etNext'); if (b) b.focus({ preventScroll: true });
     try { if (!ok && navigator.vibrate) navigator.vibrate(60); } catch (_) {}
@@ -267,7 +338,7 @@
         el('button', { class: 'et-btn et-sm', type: 'button', 'aria-label': `Revoir la page ${pg}`, onclick: () => { S.peekFrom = 'bilan'; S.view = 'peek'; S.peekPage = pg; render(); } }, ico(I.eye), 'Revoir'));
     }) : [el('p', { class: 'et-soft' }, 'Aucune erreur : tout est juste. Bravo !')];
     const retry = () => { S.mode = 'retry'; S.queue = koIt.slice(); S.idx = 0; S.view = 'lire'; S.picked = null; S.order = null; render(); };
-    const restart = () => { persist((mm) => { mm.res = {}; mm.pos = 0; }); S.mode = 'all'; S.queue = S.items; S.idx = 0; S.view = 'lire'; S.picked = null; S.order = null; render(); };
+    const restart = () => { persist((mm) => { mm.res = {}; mm.rt = {}; mm.pos = 0; mm.z = Date.now(); }); S.mode = 'all'; S.queue = S.items; S.idx = 0; S.view = 'lire'; S.picked = null; S.order = null; render(); };
     const body = el('div', { class: 'et-body et-bilan' },
       el('div', { class: 'et-card et-score' }, ring, el('b', { class: 'et-mid num' }, `${okN} / ${seen} justes`), el('span', { class: 'et-soft' }, `${new Set(S.items.map((x) => x.page)).size} pages · ${total} questions`)),
       el('div', { class: 'et-card et-wide' }, el('div', { class: 'et-rh' }, el('b', { class: 'et-h' }, pagesKo.length ? `À revoir — ${pagesKo.length} page${pagesKo.length > 1 ? 's' : ''}` : 'À revoir'), el('span', { class: 'et-soft num' }, `${koIt.length} erreur${koIt.length > 1 ? 's' : ''}`)), el('div', { class: 'et-kos' }, list)),
@@ -307,6 +378,7 @@
     open,
     has: (data) => !!(data && data.pages && Object.keys(data.pages).length),
     count: (data) => data && data.pages ? Object.values(data.pages).reduce((a, l) => a + l.length, 0) : 0,
-    progress: (id) => { const m = load()[id]; return m ? m : null; }
+    progress: (id) => { const m = load()[id]; return m ? m : null; },
+    synchro
   };
 })();
