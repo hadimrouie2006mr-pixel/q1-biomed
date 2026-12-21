@@ -445,6 +445,18 @@ async function testToken(t) {
   finally { token = old; }
 }
 
+/* ---------- Lecture sans jeton ---------- */
+// Le dépôt est public et tout est chiffré : un appareil sans jeton peut lire un document (sans rien envoyer).
+// Sert à l'étude guidée (etude.js) pour recevoir la progression faite ailleurs.
+async function lirePublic(path) {
+  if (!KEY) return null;
+  const [o, r] = repo().split('/');
+  const res = await fetch(`${API}/repos/${o}/${r}/contents/${path}?ref=${encodeURIComponent(BRANCH)}`, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json', 'X-GitHub-Api-Version': '2022-11-28' } });
+  if (res.status === 404) return null;
+  if (!res.ok) throw await ghError(res);
+  return openJSON(await res.arrayBuffer());
+}
+
 /* ---------- Sauvegarde complète (export / import) ---------- */
 async function exportAll() {
   await flush();
@@ -488,7 +500,7 @@ N.store = {
   blobPut, blobGet, nudge, syncNow, setActive, setToken, disconnect, testToken,
   hasToken: () => !!token, status: () => status, statusMsg: () => statusMsg, statusText: (s) => ((s || status) === 'syncing' && toSend > 1 ? `Envoi ${sent} / ${toSend}` : STATUS_TEXT[s || status] || ''),
   repo, setRepo: (r) => { cfg.repo = r; saveCfg(); }, lastSync: () => cfg.lastSync || 0, get branch() { return BRANCH; }, setProfile,
-  exportAll, importAll, allDocPaths: () => idbKeys('docs'),
+  exportAll, importAll, allDocPaths: () => idbKeys('docs'), lirePublic,
   _debug: () => ({ st, dirty: [...dirty] })
 };
 })();

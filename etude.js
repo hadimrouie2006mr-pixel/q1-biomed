@@ -2,7 +2,7 @@
    Données : D.etude[<id du PDF>] = { titre, pages: { "<n° de page>": [ { q, c: [bonne, fausse, fausse, fausse], e } ] } }
    (la 1re proposition est la bonne ; l'ordre est mélangé à l'affichage).
    Progrès gardé sur l'appareil, en double : localStorage « q1biomed.etude » + IndexedDB « q1etude ». Styles : etude.css.
-   Profil principal (Hadi) : synchronisé entre appareils par la synchro des cahiers, document notes/_etude.enc (voir plus bas). */
+   Profil principal (Hadi) : synchronisé entre appareils par la synchro des cahiers, document notes/_etude2.enc (voir plus bas). */
 (() => {
   'use strict';
   const STORE = 'q1biomed.etude';
@@ -84,22 +84,36 @@
 
   /* ---------- Synchro entre appareils ----------
      Passe par la synchro des cahiers (même jeton GitHub, même branche, tout chiffré) : un document de plus,
-     notes/_etude.enc = { fiches: { <fiche>: { id, t, d, pos, tps, z } }, rep: { <fiche>|<page:q>: { id, t, d, ok } } }.
-     Les cahiers ne le voient pas (ils ne lisent que ce que liste leur index). Chaque réponse garde sa date (m.rt) :
-     deux appareils qui avancent sur la même fiche se complètent, la réponse la plus récente gagne. La position
-     (pos) suit l'appareil utilisé en dernier. z = date de « Tout recommencer » : les réponses plus anciennes sont oubliées. */
-  const SYNC = 'notes/_etude.enc';
-  let sto = null, versT = 0;
-  const tRep = (m, k) => (m.rt && m.rt[k]) || m.u || 0;
+     notes/_etude2.enc = { fiches: { <fiche>: { id, t, d, pos, tps, z } }, rep: { <fiche>|<page:q>: { id, t, d, ok } } }.
+     Les cahiers ne le voient pas (ils ne lisent que ce que liste leur index).
+     - Chaque réponse a sa date (m.rt) : deux appareils se complètent, la réponse la plus récente gagne.
+     - La position a sa date (m.pt), qui ne change que quand on avance : elle suit l'appareil où l'on a avancé
+       en dernier, pas celui où l'on a seulement ouvert la fiche.
+     - z = date de « Tout recommencer » : les réponses plus anciennes sont oubliées partout.
+     - Un appareil sans jeton lit quand même ce document (dépôt public, contenu chiffré) : il reçoit la
+       progression des autres, sans envoyer la sienne.
+     notes/_etude.enc (1re version, un jour en ligne) datait les anciennes réponses du dernier passage sur la
+     fiche : un appareil où l'on avait juste ouvert la fiche passait devant. Il est ignoré. */
+  const SYNC = 'notes/_etude2.enc';
+  let sto = null, versT = 0, luA = 0;
+  // Réponses et position d'avant la synchro : datées une fois pour toutes de la dernière activité connue
+  function dater(m) {
+    const u = m.u || 0;
+    m.res = m.res || {}; m.rt = m.rt || {};
+    for (const k of Object.keys(m.res)) if (!m.rt[k]) m.rt[k] = u;
+    if (m.pt == null) m.pt = u;
+    return m;
+  }
   function versDoc(doc) { // ce qui est plus récent ici part dans le document
     let neuf = false;
     doc.fiches = doc.fiches || {}; doc.rep = doc.rep || {};
     for (const [f, m] of Object.entries(MEM)) {
       if (!m || !m.res) continue;
+      dater(m);
       const F = doc.fiches[f];
-      if (!F || (m.u || 0) > (F.t || 0)) { doc.fiches[f] = { id: f, t: m.u || 0, d: sto.dev, pos: m.pos || 0, tps: m.t || 0, z: m.z || 0 }; neuf = true; }
+      if (!F || m.pt > (F.t || 0) || (m.pt === F.t && (m.t || 0) > (F.tps || 0))) { doc.fiches[f] = { id: f, t: m.pt, d: sto.dev, pos: m.pos || 0, tps: m.t || 0, z: m.z || 0 }; neuf = true; }
       for (const [k, ok] of Object.entries(m.res)) {
-        const id = f + '|' + k, t = tRep(m, k), R = doc.rep[id];
+        const id = f + '|' + k, t = m.rt[k], R = doc.rep[id];
         if (!R || t > (R.t || 0)) { doc.rep[id] = { id, t, d: sto.dev, ok: !!ok }; neuf = true; }
       }
     }
@@ -107,25 +121,27 @@
   }
   function deDoc(doc) { // ce qui est plus récent dans le document revient ici
     const vus = new Set();
+    const fiche = (f) => MEM[f] ? dater(MEM[f]) : dater({ res: {}, pos: 0, t: 0, u: 0 });
     for (const F of Object.values(doc.fiches || {})) {
       if (!F || !F.id || F.gone) continue;
-      const m = MEM[F.id] || { res: {}, pos: 0, t: 0, u: 0 };
-      m.rt = m.rt || {};
-      if ((F.z || 0) > (m.z || 0)) { for (const k of Object.keys(m.res)) if (tRep(m, k) <= F.z) { delete m.res[k]; delete m.rt[k]; } m.z = F.z; vus.add(F.id); }
-      if ((F.t || 0) > (m.u || 0)) { m.pos = F.pos || 0; m.u = F.t; vus.add(F.id); }
+      const m = fiche(F.id);
+      if ((F.z || 0) > (m.z || 0)) { for (const k of Object.keys(m.res)) if (m.rt[k] <= F.z) { delete m.res[k]; delete m.rt[k]; } m.z = F.z; vus.add(F.id); }
+      if ((F.t || 0) > m.pt) { m.pos = F.pos || 0; m.pt = F.t; vus.add(F.id); }
       if ((F.tps || 0) > (m.t || 0)) { m.t = F.tps; vus.add(F.id); }
-      MEM[F.id] = m;
+      if (vus.has(F.id)) MEM[F.id] = m;
     }
     for (const R of Object.values(doc.rep || {})) {
       if (!R || !R.id || R.gone) continue;
-      const i = R.id.indexOf('|'), f = R.id.slice(0, i), k = R.id.slice(i + 1), m = MEM[f];
-      if (!m || (R.t || 0) <= (m.z || 0)) continue;
-      if (!(k in m.res) || (R.t || 0) > tRep(m, k)) { m.res[k] = !!R.ok; (m.rt = m.rt || {})[k] = R.t; if ((R.t || 0) > (m.u || 0)) m.u = R.t; vus.add(f); }
+      const i = R.id.indexOf('|'), f = R.id.slice(0, i), k = R.id.slice(i + 1), m = fiche(f);
+      if ((R.t || 0) <= (m.z || 0)) continue;
+      if (!(k in m.res) || (R.t || 0) > (m.rt[k] || 0)) { m.res[k] = !!R.ok; m.rt[k] = R.t || 0; MEM[f] = m; vus.add(f); }
     }
+    for (const f of vus) MEM[f].u = Math.max(Date.now(), (MEM[f].u || 0) + 1);
     return vus.size > 0;
   }
+  const appliquer = (doc) => { load(); if (deDoc(doc)) { save(); window.dispatchEvent(new Event('q1etude')); } };
   // Envoi groupé : au plus une fois par minute pendant qu'on répond (GitHub limite à 500 envois par heure),
-  // tout de suite en quittant la fiche ou l'app.
+  // tout de suite à l'ouverture du site, en quittant la fiche ou l'app.
   function versSync(vite) {
     if (!sto || (!vite && versT)) return; // déjà prévu : on ne repousse pas l'envoi
     clearTimeout(versT);
@@ -135,19 +151,23 @@
     }, vite ? 0 : 60000);
   }
   async function depuisSync() {
-    try {
-      const doc = await sto.get(SYNC); if (!doc) return;
-      load();
-      if (deDoc(doc)) { save(); window.dispatchEvent(new Event('q1etude')); }
-      versSync();
-    } catch (_) {}
+    try { const doc = await sto.get(SYNC); if (doc) appliquer(doc); } catch (_) {}
+    versSync();
+  }
+  async function lireSansJeton() {
+    if (!sto || sto.hasToken() || !sto.lirePublic || Date.now() - luA < 30000) return;
+    luA = Date.now();
+    try { const doc = await sto.lirePublic(SYNC); if (doc) appliquer(doc); } catch (_) {}
   }
   async function synchro(store) {
     if (sto || !store || !store.ensure) return;
     sto = store;
     sto.on('change', (paths) => { if (paths.includes(SYNC)) depuisSync(); });
-    await depuisSync(); versSync();
-    document.addEventListener('visibilitychange', () => { if (document.hidden) versSync(true); });
+    sto.on('token', (on) => { if (on) versSync(true); });
+    await depuisSync();
+    versSync(true); // tout ce qui est déjà sur cet appareil part tout de suite
+    lireSansJeton();
+    document.addEventListener('visibilitychange', () => { if (document.hidden) versSync(true); else lireSansJeton(); });
   }
   const shuffle = (n) => { const a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const mins = (ms) => Math.max(1, Math.round(ms / 60000));
@@ -160,7 +180,7 @@
     .flatMap((pg) => data.pages[pg].map((_, qi) => ({ page: pg, qi })));
   const qOf = (it) => S.data.pages[it.page][it.qi];
   const mine = () => load()[S.p.id] || { res: {}, pos: 0, t: 0 };
-  const persist = (fn) => { const all = load(); const m = all[S.p.id] || { res: {}, pos: 0, t: 0 }; fn(m); m.u = Math.max(Date.now(), (m.u || 0) + 1); all[S.p.id] = m; save(); versSync(); };
+  const persist = (fn) => { const all = load(); const m = dater(all[S.p.id] || { res: {}, pos: 0, t: 0 }); fn(m); m.u = Math.max(Date.now(), (m.u || 0) + 1); all[S.p.id] = m; save(); versSync(); };
   const tick = () => { const now = Date.now(); const dt = Math.min(now - S.since, 5 * 60000); S.since = now; persist((m) => { m.t = (m.t || 0) + dt; }); };
 
   /* ---------- Ouverture / fermeture ---------- */
@@ -314,7 +334,7 @@
   function next() {
     const it = S.queue[S.idx];
     S.idx++; S.picked = null; S.order = null;
-    if (S.mode === 'all') persist((m) => { m.pos = S.idx; });
+    if (S.mode === 'all') persist((m) => { m.pos = S.idx; m.pt = Date.now(); });
     tick();
     if (S.idx >= S.queue.length) { S.view = 'bilan'; render(); return; }
     S.view = S.queue[S.idx].page === it.page ? 'qcm' : 'lire';
@@ -338,7 +358,7 @@
         el('button', { class: 'et-btn et-sm', type: 'button', 'aria-label': `Revoir la page ${pg}`, onclick: () => { S.peekFrom = 'bilan'; S.view = 'peek'; S.peekPage = pg; render(); } }, ico(I.eye), 'Revoir'));
     }) : [el('p', { class: 'et-soft' }, 'Aucune erreur : tout est juste. Bravo !')];
     const retry = () => { S.mode = 'retry'; S.queue = koIt.slice(); S.idx = 0; S.view = 'lire'; S.picked = null; S.order = null; render(); };
-    const restart = () => { persist((mm) => { mm.res = {}; mm.rt = {}; mm.pos = 0; mm.z = Date.now(); }); S.mode = 'all'; S.queue = S.items; S.idx = 0; S.view = 'lire'; S.picked = null; S.order = null; render(); };
+    const restart = () => { persist((mm) => { mm.res = {}; mm.rt = {}; mm.pos = 0; mm.z = mm.pt = Date.now(); }); S.mode = 'all'; S.queue = S.items; S.idx = 0; S.view = 'lire'; S.picked = null; S.order = null; render(); };
     const body = el('div', { class: 'et-body et-bilan' },
       el('div', { class: 'et-card et-score' }, ring, el('b', { class: 'et-mid num' }, `${okN} / ${seen} justes`), el('span', { class: 'et-soft' }, `${new Set(S.items.map((x) => x.page)).size} pages · ${total} questions`)),
       el('div', { class: 'et-card et-wide' }, el('div', { class: 'et-rh' }, el('b', { class: 'et-h' }, pagesKo.length ? `À revoir — ${pagesKo.length} page${pagesKo.length > 1 ? 's' : ''}` : 'À revoir'), el('span', { class: 'et-soft num' }, `${koIt.length} erreur${koIt.length > 1 ? 's' : ''}`)), el('div', { class: 'et-kos' }, list)),
