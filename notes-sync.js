@@ -501,6 +501,7 @@ N.store = {
   hasToken: () => !!token, status: () => status, statusMsg: () => statusMsg, statusText: (s) => ((s || status) === 'syncing' && toSend > 1 ? `Envoi ${sent} / ${toSend}` : STATUS_TEXT[s || status] || ''),
   repo, setRepo: (r) => { cfg.repo = r; saveCfg(); }, lastSync: () => cfg.lastSync || 0, get branch() { return BRANCH; }, setProfile,
   exportAll, importAll, allDocPaths: () => idbKeys('docs'), lirePublic,
+  envoye: (path) => !dirty.has(path) && !saveTimers.has(path), // ce document est-il tel quel sur GitHub ?
   _debug: () => ({ st, dirty: [...dirty] })
 };
 })();

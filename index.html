@@ -1242,17 +1242,19 @@ function pageEtude() {
     h('div', { class: 'eg-grid' }, list.map((i) => cardOf(ids[i], st[i]))));
   const restName = idx.every((i) => ((pdfs.find((q) => q.id === ids[i]) || {}).matiere || 'Bio') === 'Bio') ? 'Biologie générale' : 'Fiches';
   const sections = group(restName, 'bio', idx);
+  if (!PROF.id && window.Q1Etude && Q1Etude.verifier) Q1Etude.verifier(); // en ouvrant la page : y a-t-il du nouveau d'un autre appareil ?
   // Profil principal : mettre l'avancée de cet appareil sur tous les autres (synchro de l'étude guidée)
   const imposerIci = async (btn) => {
     const ui = window.Q1Notes && Q1Notes.ui;
-    if (!ui || !(await ui.confirm('Mettre cette avancée partout ?', 'Sur tes autres appareils, chaque fiche commencée ici reprendra exactement l’avancée de cet appareil : mêmes réponses, même étape. Les fiches que tu n’as pas commencées ici ne changent pas.', 'Mettre partout'))) return;
+    if (!ui || !(await ui.confirm('Mettre cette avancée partout ?', 'Tes autres appareils vont reprendre exactement l’avancée affichée ici : mêmes réponses, même étape, pour chaque fiche commencée. Les fiches pas encore commencées ici ne changent pas.', 'Mettre partout'))) return;
     const lab = btn.textContent; btn.disabled = true; btn.textContent = 'Envoi…';
     const r = await Q1Etude.imposer();
     btn.disabled = false; btn.textContent = lab;
-    ui.toast({ ok: 'C’est fait. Ouvre tes autres appareils : ils vont prendre cette avancée.', attente: 'Enregistré. L’envoi se fera tout seul dès que la connexion revient.', 'sans-jeton': 'Cet appareil n’est pas connecté à GitHub. Active la synchro dans Cahiers › Synchronisation, puis réappuie ici.', vide: 'Aucune fiche n’est encore commencée sur cet appareil.' }[r] || 'Réessaie dans un instant.', 6000);
+    ui.toast({ ok: 'C’est fait : ton avancée est envoyée. Tes autres appareils la prennent dès que tu les ouvres.', 'hors-ligne': 'Pas de connexion : l’envoi partira tout seul dès qu’elle revient. Garde le site ouvert.', erreur: 'L’envoi n’a pas marché : ' + ((Q1Notes.store && Q1Notes.store.statusMsg()) || 'réessaie dans un instant.'), attente: 'L’envoi n’est pas encore parti. Garde cette page ouverte : il réessaie tout seul.', 'sans-jeton': 'Cet appareil n’est pas connecté à GitHub. Active la synchro dans Cahiers › Synchronisation, puis réappuie ici.', vide: 'Aucune fiche n’est encore commencée sur cet appareil.' }[r] || 'Réessaie dans un instant.', 7000);
   };
   const appareils = !PROF.id && window.Q1Etude && Q1Etude.imposer ? h('section', { class: 'eg-sync' },
-    h('div', {}, h('h3', {}, 'Tes appareils'), h('p', {}, 'Ta progression se synchronise toute seule. Pour qu’un autre appareil ait exactement l’avancée de celui-ci, appuie ici.')),
+    h('div', {}, h('h3', {}, 'Tes appareils'), h('p', {}, 'Ta progression se synchronise toute seule. Pour qu’un autre appareil ait exactement l’avancée de celui-ci, appuie ici.'),
+      h('p', { class: 'eg-sync-etat', role: 'status' }, Q1Etude.etat ? Q1Etude.etat() : '')),
     h('button', { class: 'btn', type: 'button', onclick: (e) => imposerIci(e.currentTarget) }, 'Mettre cette avancée partout')) : null;
   return h('div', { class: 'page eg' }, head,
     h('div', { class: 'eg-stats' },

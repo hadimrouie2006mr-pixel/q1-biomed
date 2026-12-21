@@ -91,9 +91,8 @@
        appareil) : sa date n'est pas fiable. Elle n'écrase
        jamais ce qu'un autre appareil a déjà ; elle complète seulement les questions qu'il n'a pas.
        Dans le document, sa date t est reculée de VIEUX pour passer après toute réponse récente.
-     - « Mettre cette avancée partout » (imposer) : l'avancée de cet appareil devient la référence de ses
-       fiches commencées : z = maintenant, ses réponses et sa position sont redatées juste après. L'ancienne
-       avancée reçue d'un autre appareil (2) n'en fait pas partie : elle est retirée de ces fiches.
+     - « Mettre cette avancée partout » (imposer) : l'avancée AFFICHÉE sur cet appareil devient celle de tous,
+       pour chaque fiche commencée : z = maintenant, ses réponses et sa position sont redatées juste après.
      - z = date de « Tout recommencer » ou d'imposer : les réponses plus anciennes sont oubliées partout.
      - Un appareil sans jeton lit quand même ce document (dépôt public, contenu chiffré).
      notes/_etude.enc et notes/_etude2.enc (versions d'un jour, sans cette règle) sont ignorés. */
@@ -159,10 +158,7 @@
     let n = 0;
     for (const m of Object.values(MEM)) {
       if (!m || !m.res) continue;
-      dater(m);
-      const ici = Object.keys(m.res).filter((k) => m.ra[k] !== 2);
-      if (!ici.length && (m.pa === 2 || !(m.pos > 0))) continue; // rien de fait ici sur cette fiche
-      for (const k of Object.keys(m.res)) if (m.ra[k] === 2) { delete m.res[k]; delete m.rt[k]; }
+      dater(m); if (!commence(m)) continue;
       n++; m.z = now;
       for (const k of Object.keys(m.res)) m.rt[k] = now + 1;
       m.ra = {}; m.pt = now + 1; delete m.pa;
@@ -175,10 +171,23 @@
       const doc = await sto.ensure(SYNC, { fiches: {}, rep: {} });
       versDoc(doc); sto.put(SYNC);
       if (!sto.hasToken()) return 'sans-jeton';
-      await sto.syncNow();
-      return sto.status() === 'synced' ? 'ok' : 'attente';
-    } catch (_) { return 'attente'; }
+      // Une synchro peut déjà tourner (ouverture du site, minuterie) : on attend qu'elle finisse, puis on vérifie
+      // que CE document est bien arrivé sur GitHub avant de dire « c'est fait ».
+      for (let i = 0; i < 3; i++) {
+        await finSynchro(30000);
+        await sto.syncNow();
+        await finSynchro(30000);
+        if (sto.envoye(SYNC)) return 'ok';
+        const st = sto.status();
+        if (st === 'offline') return 'hors-ligne';
+        if (st === 'error') return 'erreur';
+        await pause(1000);
+      }
+      return 'attente';
+    } catch (_) { return 'attente'; } finally { majEtat(); }
   }
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function finSynchro(ms) { const fin = Date.now() + ms; while (Date.now() < fin && ['syncing', 'saving'].includes(sto.status())) await pause(250); }
   const appliquer = (doc) => { load(); if (deDoc(doc)) { save(); window.dispatchEvent(new Event('q1etude')); } };
   // Envoi groupé : au plus une fois par minute pendant qu'on répond (GitHub limite à 500 envois par heure),
   // tout de suite à l'ouverture du site, en quittant la fiche ou l'app.
@@ -194,20 +203,50 @@
     try { const doc = await sto.get(SYNC); if (doc) appliquer(doc); } catch (_) {}
     versSync();
   }
+  // GitHub accepte 60 lectures par heure sans jeton (par connexion internet) : au plus une toutes les 30 s, 25 par heure
+  let luOk = 0, lectures = [];
   async function lireSansJeton() {
-    if (!sto || sto.hasToken() || !sto.lirePublic || Date.now() - luA < 30000) return;
-    luA = Date.now();
-    try { const doc = await sto.lirePublic(SYNC); if (doc) appliquer(doc); } catch (_) {}
+    const now = Date.now();
+    lectures = lectures.filter((t) => now - t < 3600000);
+    if (!sto || sto.hasToken() || !sto.lirePublic || now - luA < 30000 || lectures.length >= 25) return;
+    luA = now; lectures.push(now);
+    try { const doc = await sto.lirePublic(SYNC); if (doc) appliquer(doc); luOk = Date.now(); } catch (_) {}
+    majEtat();
   }
+  // Aller chercher la progression des autres appareils : en ouvrant la page Étude, en revenant sur l'app ou la
+  // fenêtre, et régulièrement tant que la page est affichée (1 min avec jeton, 2 min sans).
+  let verifA = 0, tic = 0;
+  function verifier() {
+    if (!sto || document.hidden || Date.now() - verifA < 15000) return;
+    verifA = Date.now();
+    if (sto.hasToken()) sto.syncNow(); else lireSansJeton();
+  }
+  // État affiché dans la carte « Tes appareils » de la page Étude
+  const heure = (t) => new Date(t).toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' });
+  function etat() {
+    if (!sto) return '';
+    if (!sto.hasToken()) return 'Cet appareil reçoit ta progression' + (luOk ? ` (vérifié à ${heure(luOk)})` : '') + ', mais n’envoie pas la sienne : il n’est pas connecté à GitHub (Cahiers › Synchronisation).';
+    const st = sto.status();
+    if (st === 'offline') return 'Hors ligne : ta progression partira dès que la connexion revient.';
+    if (st === 'error') return 'Synchro en erreur : ' + (sto.statusMsg() || 'nouvel essai bientôt.');
+    if (st === 'syncing' || st === 'saving' || !sto.envoye(SYNC)) return 'Synchronisation…';
+    const t = sto.lastSync();
+    return 'Ta progression est à jour' + (t ? ` · vérifié à ${heure(t)}` : '') + '.';
+  }
+  const majEtat = () => { const txt = etat(); document.querySelectorAll('.eg-sync-etat').forEach((el) => { if (el.textContent !== txt) el.textContent = txt; }); };
   async function synchro(store) {
     if (sto || !store || !store.ensure) return;
     sto = store;
     sto.on('change', (paths) => { if (paths.includes(SYNC)) depuisSync(); });
     sto.on('token', (on) => { if (on) versSync(true); });
+    sto.on('status', majEtat);
     await depuisSync();
     versSync(true); // tout ce qui est déjà sur cet appareil part tout de suite
     lireSansJeton();
-    document.addEventListener('visibilitychange', () => { if (document.hidden) versSync(true); else lireSansJeton(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) versSync(true); else verifier(); });
+    window.addEventListener('focus', verifier);
+    setInterval(() => { tic++; if (sto.hasToken() || tic % 2 === 0) verifier(); }, 60000);
+    majEtat();
   }
   const shuffle = (n) => { const a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const mins = (ms) => Math.max(1, Math.round(ms / 60000));
@@ -439,6 +478,6 @@
     has: (data) => !!(data && data.pages && Object.keys(data.pages).length),
     count: (data) => data && data.pages ? Object.values(data.pages).reduce((a, l) => a + l.length, 0) : 0,
     progress: (id) => { const m = load()[id]; return m ? m : null; },
-    synchro, imposer
+    synchro, imposer, verifier, etat
   };
 })();

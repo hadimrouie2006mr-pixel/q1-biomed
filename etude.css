@@ -172,6 +172,7 @@ body.et-open #pomoMini { bottom: calc(84px + env(safe-area-inset-bottom)); }
 .eg-sync h3 { margin: 0 0 4px; font-size: 1rem; font-weight: 700; }
 .eg-sync p { margin: 0; font-size: .875rem; line-height: 1.45; color: var(--soft); }
 .eg-sync .btn { min-height: 44px; flex: none; }
+.eg-sync p.eg-sync-etat { margin-top: 8px; font-size: .8125rem; font-weight: 600; color: var(--ink); }
 /* Sur téléphone, la carte « Minuteur » flotte au-dessus de la barre du bas : on laisse de la place pour le bouton */
 @media (max-width: 820px) { .eg-sync { margin-bottom: 56px; } }
 .eg-next { background: var(--focus); color: var(--on-focus); gap: 8px; }
