@@ -1242,12 +1242,24 @@ function pageEtude() {
     h('div', { class: 'eg-grid' }, list.map((i) => cardOf(ids[i], st[i]))));
   const restName = idx.every((i) => ((pdfs.find((q) => q.id === ids[i]) || {}).matiere || 'Bio') === 'Bio') ? 'Biologie générale' : 'Fiches';
   const sections = group(restName, 'bio', idx);
+  // Profil principal : mettre l'avancée de cet appareil sur tous les autres (synchro de l'étude guidée)
+  const imposerIci = async (btn) => {
+    const ui = window.Q1Notes && Q1Notes.ui;
+    if (!ui || !(await ui.confirm('Mettre cette avancée partout ?', 'Sur tes autres appareils, chaque fiche commencée ici reprendra exactement l’avancée de cet appareil : mêmes réponses, même étape. Les fiches que tu n’as pas commencées ici ne changent pas.', 'Mettre partout'))) return;
+    const lab = btn.textContent; btn.disabled = true; btn.textContent = 'Envoi…';
+    const r = await Q1Etude.imposer();
+    btn.disabled = false; btn.textContent = lab;
+    ui.toast({ ok: 'C’est fait. Ouvre tes autres appareils : ils vont prendre cette avancée.', attente: 'Enregistré. L’envoi se fera tout seul dès que la connexion revient.', 'sans-jeton': 'Cet appareil n’est pas connecté à GitHub. Active la synchro dans Cahiers › Synchronisation, puis réappuie ici.', vide: 'Aucune fiche n’est encore commencée sur cet appareil.' }[r] || 'Réessaie dans un instant.', 6000);
+  };
+  const appareils = !PROF.id && window.Q1Etude && Q1Etude.imposer ? h('section', { class: 'eg-sync' },
+    h('div', {}, h('h3', {}, 'Tes appareils'), h('p', {}, 'Ta progression se synchronise toute seule. Pour qu’un autre appareil ait exactement l’avancée de celui-ci, appuie ici.')),
+    h('button', { class: 'btn', type: 'button', onclick: (e) => imposerIci(e.currentTarget) }, 'Mettre cette avancée partout')) : null;
   return h('div', { class: 'page eg' }, head,
     h('div', { class: 'eg-stats' },
       h('div', { class: 'eg-stat' }, h('span', { class: 'v num' }, String(seenAll), h('small', {}, ` / ${totAll}`)), h('span', { class: 'k' }, 'QCM répondus')),
       h('div', { class: 'eg-stat' }, h('span', { class: 'v num' }, seenAll ? Math.round(okAll / seenAll * 100) + ' %' : '—'), h('span', { class: 'k' }, 'de bonnes réponses')),
       next ? h('div', { class: 'eg-stat eg-next' }, h('span', { class: 'k' }, 'À faire maintenant'), h('b', {}, (pdfs.find((q) => q.id === next[0]) || {}).titre || all[next[0]].titre), h('button', { class: 'btn primary-btn', type: 'button', onclick: (e) => go(pdfs.find((q) => q.id === next[0]), all[next[0]], e.currentTarget) }, next[1].started ? 'Reprendre' : 'Commencer')) : null),
-    sections);
+    sections, appareils);
 }
 
 function pagePlan() {

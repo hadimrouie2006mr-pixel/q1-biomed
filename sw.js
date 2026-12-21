@@ -1,7 +1,7 @@
 // Mon Q1 Biomed : lecture hors ligne.
 // Pages et données : réseau d'abord, cache si hors ligne.
 // PDF chiffrés et bibliothèques : cache d'abord (mis à jour en arrière-plan).
-const CACHE = 'q1biomed-v55';
+const CACHE = 'q1biomed-v56';
 // Les PDF (≈ 180 Mo) ont leur propre cache, sans numéro de version : une mise à jour du site ne les retélécharge plus.
 const PDFS = 'q1biomed-pdf';
 const estPdf = (url) => /\/pdf\/[^/]+\.enc$/.test(new URL(url).pathname);
