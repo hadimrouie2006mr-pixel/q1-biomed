@@ -351,9 +351,10 @@
         el('div', { class: 'et-segs', style: `grid-template-columns:repeat(${pages.length},minmax(0,1fr))`, 'aria-hidden': 'true' }, segs)));
   }
   const nOnPage = (pg) => S.items.filter((x) => x.page === pg).length;
-  // question suivante : on saute celles qui ont déjà une réponse (sauf quand on refait les ratées)
-  const suivante = () => { let i = S.idx + 1; if (S.mode === 'all') { const r = mine().res; while (i < S.queue.length && key(S.queue[i]) in r) i++; } return i; };
-  const leftTime = () => { const r = mine().res, rest = S.queue.slice(S.idx).filter((x) => S.mode !== 'all' || !(key(x) in r)); const pgs = new Set(rest.map((x) => x.page)).size; return Math.max(1, Math.round(pgs * 1.2 + rest.length * 0.7)); };
+  // question suivante : on saute celles qui ont déjà une réponse (sauf quand on refait les ratées,
+  // ou quand on est revenu exprès sur une page : S.redo, toutes ses questions sont reposées)
+  const suivante = () => { let i = S.idx + 1; if (S.mode === 'all') { const r = mine().res; while (i < S.queue.length && key(S.queue[i]) in r && S.queue[i].page !== S.redo) i++; } return i; };
+  const leftTime = () => { const r = mine().res, rest = S.queue.slice(S.idx).filter((x) => S.mode !== 'all' || x.page === S.redo || !(key(x) in r)); const pgs = new Set(rest.map((x) => x.page)).size; return Math.max(1, Math.round(pgs * 1.2 + rest.length * 0.7)); };
 
   /* ---------- Écran 1 : lecture ---------- */
   function viewLire(peek) {
@@ -369,7 +370,7 @@
       peek ? null : el('div', { class: 'et-card et-dark' }, el('span', { class: 'et-k' }, S.mode === 'retry' ? 'Questions ratées' : 'Fiche'), el('span', { class: 'et-mid num' }, `≈ ${leftTime()} min restantes`), el('span', { class: 'et-k' }, 'Reprise auto là où tu t’arrêtes')));
     const prevIt = !peek && S.queue.slice(0, S.idx).reverse().find((x) => x.page !== pg);
     const foot = el('div', { class: 'et-foot' },
-      peek ? el('span') : el('button', { class: 'et-btn', type: 'button', disabled: !prevIt, onclick: () => { S.idx = S.queue.indexOf(S.queue.find((x) => x.page === prevIt.page)); S.view = 'lire'; render(); } }, '← Page précédente'),
+      peek ? el('span') : el('button', { class: 'et-btn', type: 'button', disabled: !prevIt, onclick: () => { S.idx = S.queue.indexOf(S.queue.find((x) => x.page === prevIt.page)); S.redo = prevIt.page; S.view = 'lire'; render(); } }, '← Page précédente'),
       peek ? el('button', { class: 'et-btn et-main', type: 'button', onclick: () => { S.view = S.peekFrom; S.peekFrom = null; render(); } }, S.peekFrom === 'bilan' ? 'Retour au bilan' : 'Retour à la question', ico(I.next))
         : el('button', { class: 'et-btn et-main', type: 'button', onclick: () => { S.view = 'qcm'; S.picked = null; S.order = null; render(); } }, 'J’ai lu — passer au QCM', ico(I.next)));
     const main = el('div', { class: 'et-card et-read' },
@@ -441,6 +442,7 @@
   function next() {
     const it = S.queue[S.idx];
     S.idx = suivante(); S.picked = null; S.order = null;
+    if ((S.queue[S.idx] || {}).page !== S.redo) S.redo = null;
     if (S.mode === 'all') persist((m) => { m.pos = S.idx; m.pt = Date.now(); delete m.pa; });
     tick();
     if (S.idx >= S.queue.length) { S.view = 'bilan'; render(); return; }
