@@ -3,6 +3,7 @@
    (la 1re proposition est la bonne ; l'ordre est mélangé à l'affichage).
    Format examen (fiches avec v) : { q, p: [4 × { t, v: 1 vrai / 0 faux, e }], b, a } : b = 0 à 3 la seule proposition vraie,
    4 toutes correctes, 5 toutes erronées ; a = annale d'où vient la question. Les 4 propositions sont mélangées, e et f restent en bas.
+   s = 1 : question du mode Essentiel (toutes les annales, et une question sur chaque page sans annale).
    v = version des questions : elle entre dans la clé du progrès, donc de nouvelles questions repartent de zéro.
    Progrès gardé sur l'appareil, en double : localStorage « q1biomed.etude » + IndexedDB « q1etude ». Styles : etude.css.
    Profil principal (Hadi) : synchronisé entre appareils par la synchro des cahiers, document notes/_etude3.enc (voir plus bas). */
@@ -262,8 +263,20 @@
   let root = null;
 
   const key = (it) => it.page + ':' + it.qi;
-  const allItems = (data) => Object.keys(data.pages).map(Number).sort((a, b) => a - b)
-    .flatMap((pg) => data.pages[pg].map((_, qi) => ({ page: pg, qi })));
+  /* ---------- Essentiel / Tout ----------
+     Choix gardé sur l'appareil : g = mode général, f = fiches passées en « tout » une par une.
+     Les réponses sont communes aux deux modes : passer à Tout ne repose que les questions pas encore faites. */
+  const MODE = 'q1biomed.etude.mode';
+  let modes = null;
+  const lireModes = () => { if (!modes) { try { modes = JSON.parse(localStorage.getItem(MODE)); } catch (_) {} if (!modes || typeof modes !== 'object') modes = {}; modes.f = modes.f || {}; } return modes; };
+  const ecrireModes = () => { try { localStorage.setItem(MODE, JSON.stringify(modes)); } catch (_) {} };
+  const modeDe = (id) => (lireModes().g === 'tout' || (id && modes.f[id]) ? 'tout' : 'ess');
+  const setMode = (g) => { lireModes().g = g; modes.f = {}; ecrireModes(); };
+  const allItems = (data, mode) => Object.keys(data.pages).map(Number).sort((a, b) => a - b).flatMap((pg) => {
+    const L = data.pages[pg].map((q, qi) => ({ page: pg, qi, s: q.s }));
+    if (mode !== 'ess') return L;
+    const E = L.filter((x) => x.s); return E.length ? E : L.slice(0, 1);
+  });
   const qOf = (it) => S.data.pages[it.page][it.qi];
   const mine = () => load()[S.k] || { res: {}, pos: 0, t: 0 };
   const persist = (fn) => { const all = load(); const m = dater(all[S.k] || { res: {}, pos: 0, t: 0 }); fn(m); m.u = Math.max(Date.now(), (m.u || 0) + 1); all[S.k] = m; save(); versSync(); };
@@ -272,14 +285,14 @@
   /* ---------- Ouverture / fermeture ---------- */
   function open(opts) {
     // opts : { p, doc, data, page, onClose(page) }
-    const items = allItems(opts.data);
+    const items = allItems(opts.data, modeDe(opts.p.id));
     if (!items.length) return;
     S = { p: opts.p, k: cle(opts.p.id, opts.data), doc: opts.doc, data: opts.data, items, onClose: opts.onClose, since: Date.now(), queue: items, mode: 'all', idx: 0, view: 'lire', picked: null, order: null, peekFrom: null, tokens: 0 };
-    const m = mine();
-    // reprise : là où il s'était arrêté ; tout fini → bilan ; sinon, si on ouvre depuis une page précise, on part de cette page
-    if (m.pos >= items.length) S.view = 'bilan';
-    else if (m.pos > 0) S.idx = m.pos;
-    else if (opts.page > 1) { const i = items.findIndex((it) => it.page >= opts.page); S.idx = i > 0 ? i : 0; }
+    // reprise : à la première question sans réponse ; tout fini → bilan ; rien commencé et ouvert depuis une page précise → cette page
+    const res = mine().res, i0 = items.findIndex((it) => !(key(it) in res));
+    if (i0 < 0) S.view = 'bilan';
+    else if (i0 === 0 && opts.page > 1) { const i = items.findIndex((it) => it.page >= opts.page && !(key(it) in res)); S.idx = i > 0 ? i : 0; }
+    else S.idx = i0;
     if (!root) {
       root = el('div', { class: 'et', id: 'etude', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Étude guidée', hidden: true });
       document.body.append(root);
@@ -318,7 +331,7 @@
   }
 
   /* ---------- Morceaux communs ---------- */
-  const score = () => { const r = mine().res; const v = Object.values(r); return { ok: v.filter(Boolean).length, n: v.length }; };
+  const score = () => { const r = mine().res; const v = S.items.filter((x) => key(x) in r).map((x) => r[key(x)]); return { ok: v.filter(Boolean).length, n: v.length }; };
   function topBar(label) {
     const it = S.queue[S.idx], pages = [...new Set(S.items.map((x) => x.page))], res = mine().res;
     const segs = pages.map((pg) => {
@@ -337,8 +350,10 @@
         el('div', { class: 'et-pl' }, el('span', { class: 'num' }, S.mode === 'retry' ? `À refaire : ${Math.min(S.idx + 1, S.queue.length)} / ${S.queue.length}` : `Étape ${pIdx} / ${pages.length}`), el('span', { class: 'num' }, sc.n ? `${sc.ok} juste${sc.ok > 1 ? 's' : ''} sur ${sc.n}` : 'Pas encore de réponse')),
         el('div', { class: 'et-segs', style: `grid-template-columns:repeat(${pages.length},minmax(0,1fr))`, 'aria-hidden': 'true' }, segs)));
   }
-  const nOnPage = (pg) => S.data.pages[pg].length;
-  const leftTime = () => { const rest = S.queue.slice(S.idx); const pgs = new Set(rest.map((x) => x.page)).size; return Math.max(1, Math.round(pgs * 1.2 + rest.length * 0.7)); };
+  const nOnPage = (pg) => S.items.filter((x) => x.page === pg).length;
+  // question suivante : on saute celles qui ont déjà une réponse (sauf quand on refait les ratées)
+  const suivante = () => { let i = S.idx + 1; if (S.mode === 'all') { const r = mine().res; while (i < S.queue.length && key(S.queue[i]) in r) i++; } return i; };
+  const leftTime = () => { const r = mine().res, rest = S.queue.slice(S.idx).filter((x) => S.mode !== 'all' || !(key(x) in r)); const pgs = new Set(rest.map((x) => x.page)).size; return Math.max(1, Math.round(pgs * 1.2 + rest.length * 0.7)); };
 
   /* ---------- Écran 1 : lecture ---------- */
   function viewLire(peek) {
@@ -384,7 +399,7 @@
     });
     const lb = ex ? LET[S.order.indexOf(b)] : '';
     const sol = !ex ? '' : b === 4 ? 'Les quatre propositions sont vraies : réponse E.' : b === 5 ? 'Les quatre propositions sont fausses : réponse F.' : `Une seule proposition est vraie : la ${lb}.`;
-    const last = S.idx >= S.queue.length - 1, nextSame = !last && S.queue[S.idx + 1].page === it.page;
+    const su = suivante(), last = su >= S.queue.length, nextSame = !last && S.queue[su].page === it.page;
     const nextLabel = last ? 'Voir le bilan' : nextSame ? 'Question suivante' : 'Page suivante';
     const fb = !answered ? el('div', { class: 'et-wait' }, 'Touche une réponse : la correction s’affiche ici tout de suite.')
       : el('div', { class: 'et-fb ' + (right ? 'good' : 'bad') + (ex ? ' colle' : ''), role: 'status' },
@@ -425,7 +440,7 @@
   }
   function next() {
     const it = S.queue[S.idx];
-    S.idx++; S.picked = null; S.order = null;
+    S.idx = suivante(); S.picked = null; S.order = null;
     if (S.mode === 'all') persist((m) => { m.pos = S.idx; m.pt = Date.now(); delete m.pa; });
     tick();
     if (S.idx >= S.queue.length) { S.view = 'bilan'; render(); return; }
@@ -451,12 +466,16 @@
     }) : [el('p', { class: 'et-soft' }, 'Aucune erreur : tout est juste. Bravo !')];
     const retry = () => { S.mode = 'retry'; S.queue = koIt.slice(); S.idx = 0; S.view = 'lire'; S.picked = null; S.order = null; render(); };
     const restart = () => { persist((mm) => { mm.res = {}; mm.rt = {}; mm.ra = {}; mm.pos = 0; mm.z = mm.pt = Date.now(); delete mm.pa; }); S.mode = 'all'; S.queue = S.items; S.idx = 0; S.view = 'lire'; S.picked = null; S.order = null; render(); };
+    const plus = modeDe(S.p.id) === 'ess' ? allItems(S.data, 'tout').filter((x) => !(key(x) in res)).length : 0;
+    const versTout = () => { lireModes().f[S.p.id] = 1; ecrireModes(); S.items = allItems(S.data, 'tout'); S.mode = 'all'; S.queue = S.items; const i = S.items.findIndex((x) => !(key(x) in mine().res)); S.idx = i; S.view = i < 0 ? 'bilan' : 'lire'; S.picked = null; S.order = null; render(); };
     const body = el('div', { class: 'et-body et-bilan' },
       el('div', { class: 'et-card et-score' }, ring, el('b', { class: 'et-mid num' }, `${okN} / ${seen} justes`), el('span', { class: 'et-soft' }, `${new Set(S.items.map((x) => x.page)).size} pages · ${total} questions`)),
       el('div', { class: 'et-card et-wide' }, el('div', { class: 'et-rh' }, el('b', { class: 'et-h' }, pagesKo.length ? `À revoir — ${pagesKo.length} page${pagesKo.length > 1 ? 's' : ''}` : 'À revoir'), el('span', { class: 'et-soft num' }, `${koIt.length} erreur${koIt.length > 1 ? 's' : ''}`)), el('div', { class: 'et-kos' }, list)),
       el('div', { class: 'et-card et-dark' }, el('span', { class: 'et-k' }, 'Temps passé'), el('span', { class: 'et-big num' }, `${mins(m.t || 0)} min`), el('span', { class: 'et-k' }, 'Révise de nouveau dans 2 jours')),
       el('div', { class: 'et-card et-acts' }, el('b', { class: 'et-h' }, 'Et maintenant ?'),
         koIt.length ? el('button', { class: 'et-btn et-main', type: 'button', onclick: retry }, ico(I.redo), `Refaire les ${koIt.length} ratée${koIt.length > 1 ? 's' : ''} (≈ ${Math.max(1, Math.round(koIt.length * 0.7))} min)`) : null,
+        plus ? el('p', { class: 'et-soft', style: 'margin:0' }, pct < 70 ? `Moins de 70 % : ça vaut le coup de faire aussi les ${plus} autres QCM de cette fiche.` : 'L’Essentiel est solide ici : passe à la fiche suivante.') : null,
+        plus ? el('button', { class: 'et-btn', type: 'button', onclick: versTout }, `Faire les ${plus} autres QCM`) : null,
         el('button', { class: 'et-btn', type: 'button', onclick: restart }, 'Tout recommencer'),
         el('button', { class: 'et-btn', type: 'button', onclick: close }, 'Retour au PDF')));
     return [topBar('Bilan'), body];
@@ -491,6 +510,12 @@
     has: (data) => !!(data && data.pages && Object.keys(data.pages).length),
     count: (data) => data && data.pages ? Object.values(data.pages).reduce((a, l) => a + l.length, 0) : 0,
     progress: (id, data) => { const m = load()[cle(id, data)]; return m ? m : null; },
+    mode: modeDe, setMode,
+    // chiffres d'une fiche dans son mode actuel
+    stats: (id, data) => {
+      const it = allItems(data, modeDe(id)), r = (load()[cle(id, data)] || {}).res || {}, v = it.filter((x) => key(x) in r);
+      return { total: it.length, seen: v.length, ok: v.filter((x) => r[key(x)]).length, pages: new Set(it.map((x) => x.page)).size, reste: new Set(it.filter((x) => !(key(x) in r)).map((x) => x.page)).size };
+    },
     synchro, imposer, verifier, etat
   };
 })();

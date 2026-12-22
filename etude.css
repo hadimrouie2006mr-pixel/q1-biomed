@@ -207,3 +207,9 @@ body.et-open #pomoMini { bottom: calc(84px + env(safe-area-inset-bottom)); }
 .et-fb.colle.bad { background-image: linear-gradient(var(--bad-t), var(--bad-t)); }
 .et-fb.colle .et-fbt { flex: 1 1 auto; }
 @media (max-width: 820px) { .et-fb.colle { flex-wrap: wrap; bottom: calc(8px + env(safe-area-inset-bottom)); padding: 12px 14px; gap: 10px; } .et-fb.colle .et-fbt b { font-size: 1.0625rem; } .et-fb.colle .et-fbt { gap: 2px; font-size: .875rem; } }
+/* Essentiel / Tous les QCM */
+.eg-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 14px; }
+.eg-mode-b { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--sheet); }
+.eg-mode-b button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: inherit; font-size: .9375rem; font-weight: 600; cursor: pointer; }
+.eg-mode-b button[aria-pressed="true"] { background: var(--focus); color: var(--on-focus); }
+.eg-mode p { margin: 0; flex: 1 1 240px; font-size: .875rem; line-height: 1.4; color: var(--soft); }

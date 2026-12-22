@@ -1205,9 +1205,8 @@ function pageEtude() {
   const all = D && D.etude && !Array.isArray(D.etude) ? D.etude : {};
   const ids = Object.keys(all).filter((id) => window.Q1Etude && Q1Etude.has(all[id])).sort();
   const stat = (id) => {
-    const data = all[id], total = Q1Etude.count(data), m = Q1Etude.progress(id, data) || { res: {}, pos: 0 };
-    const v = Object.values(m.res || {}), seen = v.length, ok = v.filter(Boolean).length;
-    return { data, total, seen, ok, pages: Object.keys(data.pages).length, done: (m.pos || 0) >= total, started: seen > 0, pct: seen ? Math.round(ok / seen * 100) : 0 };
+    const data = all[id], x = Q1Etude.stats(id, data);
+    return { data, ...x, done: x.seen >= x.total, started: x.seen > 0, pct: x.seen ? Math.round(x.ok / x.seen * 100) : 0 };
   };
   const st = ids.map(stat), seenAll = st.reduce((a, x) => a + x.seen, 0), okAll = st.reduce((a, x) => a + x.ok, 0), totAll = st.reduce((a, x) => a + x.total, 0);
   const go = async (p, data, btn) => {
@@ -1227,14 +1226,17 @@ function pageEtude() {
     return h('section', { class: 'eg-card ' + mcls(mat) },
       h('div', { class: 'eg-top' }, h('span', { class: 'label ' + mcls(mat) }, mat), x.done ? h('span', { class: 'eg-badge ok' }, `${x.pct} %`) : null),
       h('h3', { class: 'eg-t' }, (p && p.titre) || x.data.titre || id),
-      h('span', { class: 'eg-m num' }, `${x.pages} pages · ${x.total} QCM · ≈ ${Math.max(5, Math.round(x.pages * 1.2 + x.total * 0.7))} min`),
+      h('span', { class: 'eg-m num' }, `${x.pages} pages · ${x.total} QCM${Q1Etude.mode() === 'ess' && Q1Etude.mode(id) === 'tout' ? ' (tous)' : ''} · ${x.done ? 'fini' : '≈ ' + Math.max(1, Math.round(x.reste * 1.2 + (x.total - x.seen) * 0.7)) + ' min'}${x.started && !x.done ? ' restantes' : ''}`),
       h('span', { class: 'eg-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${x.total ? Math.round(x.seen / x.total * 100) : 0}%` })),
       h('span', { class: 'eg-s' }, ready ? status : 'Arrive avec la prochaine mise à jour du site'),
       cta ? h('button', { class: 'btn eg-go' + (x.done ? '' : ' primary-btn'), type: 'button', onclick: (e) => go(p, x.data, e.currentTarget) }, cta) : null);
   };
   const head = h('header', { class: 'page-head' }, h('h1', {}, 'Étude guidée'), h('p', {}, 'Tu lis une page de ta fiche, elle se cache, tu réponds au QCM et tu vois tout de suite si c’est juste.'));
   if (!ids.length) return h('div', { class: 'page eg' }, head, h('div', { class: 'empty-box' }, h('p', {}, 'Aucune fiche n’a encore de QCM.')));
-  const next = ids.map((id, i) => [id, st[i]]).find(([id, x]) => !x.done && pdfs.some((q) => q.id === id && q.enc));
+  // Ordre conseillé pour l'examen du 4 janvier : les chapitres qui pèsent le plus d'abord, la Partie I en dernier
+  const ORDRE = ['_05_', '_03_', '_07_', '_06_', '_08_', '_11_', '_09_', '_10_', '_02_', '_04_', '_01_'];
+  const rang = (id) => { const i = ORDRE.findIndex((o) => id.includes(o)); return i < 0 ? 50 : i; };
+  const next = ids.map((id, i) => [id, st[i]]).sort((a, b) => rang(a[0]) - rang(b[0])).find(([id, x]) => !x.done && pdfs.some((q) => q.id === id && q.enc));
   const idx = ids.map((id, i) => i);
   const group = (title, cls, list) => h('section', { class: 'group eg-group' },
     h('div', { class: 'group-head' }, h('h3', { class: 'gdot', style: `--c:var(--${cls})` }, title),
@@ -1256,7 +1258,12 @@ function pageEtude() {
     h('div', {}, h('h3', {}, 'Tes appareils'), h('p', {}, 'Ta progression se synchronise toute seule. Pour qu’un autre appareil ait exactement l’avancée de celui-ci, appuie ici.'),
       h('p', { class: 'eg-sync-etat', role: 'status' }, Q1Etude.etat ? Q1Etude.etat() : '')),
     h('button', { class: 'btn', type: 'button', onclick: (e) => imposerIci(e.currentTarget) }, 'Mettre cette avancée partout')) : null;
-  return h('div', { class: 'page eg' }, head,
+  const mode = Q1Etude.mode();
+  const choix = h('section', { class: 'eg-mode' },
+    h('div', { class: 'eg-mode-b', role: 'group', 'aria-label': 'Nombre de questions' },
+      ...[['ess', 'Essentiel'], ['tout', 'Tous les QCM']].map(([m, t]) => h('button', { type: 'button', 'aria-pressed': String(mode === m), onclick: () => { if (mode !== m) { Q1Etude.setMode(m); show('etude'); } } }, t))),
+    h('p', {}, mode === 'ess' ? 'Toutes les annales, plus une question sur chaque page sans annale. Tes réponses restent si tu changes.' : 'Toutes les questions. Celles que tu as déjà faites ne sont pas reposées.'));
+  return h('div', { class: 'page eg' }, head, choix,
     h('div', { class: 'eg-stats' },
       h('div', { class: 'eg-stat' }, h('span', { class: 'v num' }, String(seenAll), h('small', {}, ` / ${totAll}`)), h('span', { class: 'k' }, 'QCM répondus')),
       h('div', { class: 'eg-stat' }, h('span', { class: 'v num' }, seenAll ? Math.round(okAll / seenAll * 100) + ' %' : '—'), h('span', { class: 'k' }, 'de bonnes réponses')),
