@@ -3,7 +3,7 @@ Construit le site chiffré « Mon Q1 Biomed » pour GitHub Pages.
 
 Entrées (jamais publiées) :
   <src>/data/horaire.json, quiz.json, cours.json, pdfs.json, agenda.json (Google Agenda), plan.json (plan d'études, objet),
-  etude.json (QCM de l'étude guidée, objet { <id du PDF>: { titre, pages: { "<n°>": [ {q, c, e} ] } } })
+  etude.json (QCM de l'étude guidée, objet { <id du PDF>: { titre, pages: { "<n°>": [ {q, c, e} ou {q, p, b, a} ] } } }), voir etude.js
   <src>/pdf/*.pdf
 Sortie (à publier, à la racine du dépôt) :
   cfg.json        sel + itérations PBKDF2 (public, sans secret)
@@ -77,8 +77,10 @@ def main():
             continue
         h = hashlib.sha256(salt + item["fichier"].encode()).hexdigest()[:20]
         target = pdf_out / f"{h}.enc"
-        target.write_bytes(enc(p.read_bytes()))
-        item["enc"] = f"pdf/{h}.enc"
+        brut = p.read_bytes()
+        target.write_bytes(enc(brut))
+        # ?v= change avec le contenu : sinon l'appareil rouvre l'ancien PDF gardé en cache (pages décalées des QCM)
+        item["enc"] = f"pdf/{h}.enc?v={hashlib.sha256(salt + brut).hexdigest()[:8]}"
         keep.add(target.name)
     for old in pdf_out.glob("*.enc"):
         if old.name not in keep:

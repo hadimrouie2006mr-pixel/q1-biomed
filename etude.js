@@ -1,12 +1,19 @@
 /* Étude guidée : lire une page de fiche, puis QCM sur cette page (page cachée), correction immédiate, bilan.
    Données : D.etude[<id du PDF>] = { titre, pages: { "<n° de page>": [ { q, c: [bonne, fausse, fausse, fausse], e } ] } }
    (la 1re proposition est la bonne ; l'ordre est mélangé à l'affichage).
+   Format examen (fiches avec v) : { q, p: [4 × { t, v: 1 vrai / 0 faux, e }], b, a } : b = 0 à 3 la seule proposition vraie,
+   4 toutes correctes, 5 toutes erronées ; a = annale d'où vient la question. Les 4 propositions sont mélangées, e et f restent en bas.
+   v = version des questions : elle entre dans la clé du progrès, donc de nouvelles questions repartent de zéro.
    Progrès gardé sur l'appareil, en double : localStorage « q1biomed.etude » + IndexedDB « q1etude ». Styles : etude.css.
    Profil principal (Hadi) : synchronisé entre appareils par la synchro des cahiers, document notes/_etude3.enc (voir plus bas). */
 (() => {
   'use strict';
   const STORE = 'q1biomed.etude';
-  const LET = ['A', 'B', 'C', 'D', 'E'];
+  const LET = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const EF = ['Toutes les propositions sont correctes', 'Toutes les propositions sont erronées'];
+  const cle = (id, data) => (data && data.v ? id + '@' + data.v : id);
+  const bonne = (q) => (q.p ? q.b : 0);
+  const MIN_Q = (n) => Math.max(1, Math.round(n * 0.7));
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // petit constructeur DOM local (indépendant du reste du site)
@@ -258,8 +265,8 @@
   const allItems = (data) => Object.keys(data.pages).map(Number).sort((a, b) => a - b)
     .flatMap((pg) => data.pages[pg].map((_, qi) => ({ page: pg, qi })));
   const qOf = (it) => S.data.pages[it.page][it.qi];
-  const mine = () => load()[S.p.id] || { res: {}, pos: 0, t: 0 };
-  const persist = (fn) => { const all = load(); const m = dater(all[S.p.id] || { res: {}, pos: 0, t: 0 }); fn(m); m.u = Math.max(Date.now(), (m.u || 0) + 1); all[S.p.id] = m; save(); versSync(); };
+  const mine = () => load()[S.k] || { res: {}, pos: 0, t: 0 };
+  const persist = (fn) => { const all = load(); const m = dater(all[S.k] || { res: {}, pos: 0, t: 0 }); fn(m); m.u = Math.max(Date.now(), (m.u || 0) + 1); all[S.k] = m; save(); versSync(); };
   const tick = () => { const now = Date.now(); const dt = Math.min(now - S.since, 5 * 60000); S.since = now; persist((m) => { m.t = (m.t || 0) + dt; }); };
 
   /* ---------- Ouverture / fermeture ---------- */
@@ -267,7 +274,7 @@
     // opts : { p, doc, data, page, onClose(page) }
     const items = allItems(opts.data);
     if (!items.length) return;
-    S = { p: opts.p, doc: opts.doc, data: opts.data, items, onClose: opts.onClose, since: Date.now(), queue: items, mode: 'all', idx: 0, view: 'lire', picked: null, order: null, peekFrom: null, tokens: 0 };
+    S = { p: opts.p, k: cle(opts.p.id, opts.data), doc: opts.doc, data: opts.data, items, onClose: opts.onClose, since: Date.now(), queue: items, mode: 'all', idx: 0, view: 'lire', picked: null, order: null, peekFrom: null, tokens: 0 };
     const m = mine();
     // reprise : là où il s'était arrêté ; tout fini → bilan ; sinon, si on ouvre depuis une page précise, on part de cette page
     if (m.pos >= items.length) S.view = 'bilan';
@@ -331,7 +338,7 @@
         el('div', { class: 'et-segs', style: `grid-template-columns:repeat(${pages.length},minmax(0,1fr))`, 'aria-hidden': 'true' }, segs)));
   }
   const nOnPage = (pg) => S.data.pages[pg].length;
-  const leftTime = () => { const rest = S.queue.slice(S.idx); const pgs = new Set(rest.map((x) => x.page)).size; return Math.max(1, Math.round(pgs * 1.2 + rest.length * 0.4)); };
+  const leftTime = () => { const rest = S.queue.slice(S.idx); const pgs = new Set(rest.map((x) => x.page)).size; return Math.max(1, Math.round(pgs * 1.2 + rest.length * 0.7)); };
 
   /* ---------- Écran 1 : lecture ---------- */
   function viewLire(peek) {
@@ -343,7 +350,7 @@
         el('div', { class: 'et-step' }, el('span', { class: 'et-n' + (on ? ' on' : '') }, String(i + 1)), el('span', {}, t))));
     const side = el('div', { class: 'et-side' },
       peek ? null : steps,
-      el('div', { class: 'et-card' }, el('span', { class: 'et-k' }, 'Sur cette page'), el('span', { class: 'et-big num' }, String(nOnPage(pg)), el('small', {}, nOnPage(pg) > 1 ? ' questions' : ' question')), el('span', { class: 'et-k' }, `≈ ${nOnPage(pg) > 2 ? 2 : 1} min`)),
+      el('div', { class: 'et-card' }, el('span', { class: 'et-k' }, 'Sur cette page'), el('span', { class: 'et-big num' }, String(nOnPage(pg)), el('small', {}, nOnPage(pg) > 1 ? ' questions' : ' question')), el('span', { class: 'et-k' }, `≈ ${MIN_Q(nOnPage(pg))} min`)),
       peek ? null : el('div', { class: 'et-card et-dark' }, el('span', { class: 'et-k' }, S.mode === 'retry' ? 'Questions ratées' : 'Fiche'), el('span', { class: 'et-mid num' }, `≈ ${leftTime()} min restantes`), el('span', { class: 'et-k' }, 'Reprise auto là où tu t’arrêtes')));
     const prevIt = !peek && S.queue.slice(0, S.idx).reverse().find((x) => x.page !== pg);
     const foot = el('div', { class: 'et-foot' },
@@ -362,22 +369,27 @@
   /* ---------- Écran 2 : QCM ---------- */
   function viewQcm() {
     const it = S.queue[S.idx], q = qOf(it);
-    if (!S.order) S.order = shuffle(q.c.length);
-    const answered = S.picked !== null, right = answered && S.picked === 0;
+    const ex = !!q.p, b = bonne(q); // ex : format examen, avec e et f
+    if (!S.order) S.order = ex ? [...shuffle(4), 4, 5] : shuffle(q.c.length);
+    const answered = S.picked !== null, right = answered && S.picked === b;
     const sameP = S.queue.filter((x) => x.page === it.page), k = sameP.indexOf(it) + 1;
     const opts = S.order.map((ci, i) => {
-      const isGood = ci === 0, isPick = ci === S.picked;
-      const st = !answered ? '' : isGood ? ' good' : isPick ? ' bad' : ' dim';
-      return el('button', { class: 'et-opt' + st, type: 'button', 'aria-pressed': String(isPick), disabled: answered && !isGood && !isPick ? true : null, onclick: () => pick(ci) },
-        el('span', { class: 'et-let' }, LET[i]), el('span', { class: 'et-ot' }, q.c[ci]),
+      const isGood = ci === b, isPick = ci === S.picked;
+      const pr = ex && ci < 4 ? q.p[ci] : null;
+      const st = !answered ? '' : isGood ? ' good' : isPick ? ' bad' : pr ? ' vu' : ' dim';
+      return el('button', { class: 'et-opt' + st, type: 'button', 'aria-pressed': String(isPick), disabled: answered && !isGood && !isPick && !pr ? true : null, onclick: () => pick(ci) },
+        el('span', { class: 'et-let' }, LET[i]), el('span', { class: 'et-ot' }, ex ? (pr ? pr.t : EF[ci - 4]) : q.c[ci],
+          answered && pr ? el('small', { class: 'et-why' }, el('b', { class: pr.v ? 'v' : 'f' }, pr.v ? 'VRAI' : 'FAUX'), ' ', pr.e) : null),
         answered && isGood ? ico(I.ok, 'et-mark') : null, answered && isPick && !isGood ? ico(I.ko, 'et-mark') : null);
     });
+    const lb = ex ? LET[S.order.indexOf(b)] : '';
+    const sol = !ex ? '' : b === 4 ? 'Les quatre propositions sont vraies : réponse E.' : b === 5 ? 'Les quatre propositions sont fausses : réponse F.' : `Une seule proposition est vraie : la ${lb}.`;
     const last = S.idx >= S.queue.length - 1, nextSame = !last && S.queue[S.idx + 1].page === it.page;
     const nextLabel = last ? 'Voir le bilan' : nextSame ? 'Question suivante' : 'Page suivante';
     const fb = !answered ? el('div', { class: 'et-wait' }, 'Touche une réponse : la correction s’affiche ici tout de suite.')
-      : el('div', { class: 'et-fb ' + (right ? 'good' : 'bad'), role: 'status' },
+      : el('div', { class: 'et-fb ' + (right ? 'good' : 'bad') + (ex ? ' colle' : ''), role: 'status' },
         el('div', { class: 'et-fbt' }, el('b', {}, right ? 'Juste !' : 'Pas tout à fait'),
-          el('span', {}, right ? q.e : `La bonne réponse : « ${q.c[0]} ». ${q.e}`)),
+          el('span', {}, ex ? sol + ' L’explication est sous chaque proposition.' : right ? q.e : `La bonne réponse : « ${q.c[0]} ». ${q.e}`)),
         el('div', { class: 'et-fba' },
           right ? null : el('button', { class: 'et-btn', type: 'button', onclick: () => { S.peekFrom = 'qcm'; S.view = 'peek'; render(); } }, ico(I.eye), 'Revoir la page'),
           el('button', { class: 'et-btn et-main', type: 'button', id: 'etNext', onclick: next }, nextLabel, ico(I.next))));
@@ -390,6 +402,7 @@
       streak());
     const qcard = el('div', { class: 'et-card et-q' },
       el('span', { class: 'et-k' }, `Question ${k} / ${sameP.length} · page ${it.page}`),
+      q.a ? el('span', { class: 'et-annale' }, 'Annale · ' + q.a) : null,
       el('h2', { class: 'et-qt' }, q.q),
       el('div', { class: 'et-opts' + (answered ? ' done' : ''), role: 'group', 'aria-label': 'Propositions' }, opts));
     return [topBar('QCM · page ' + it.page), el('div', { class: 'et-body et-qcm' }, side, el('div', { class: 'et-qcol' }, qcard, fb))];
@@ -404,7 +417,7 @@
   }
   function pick(ci) {
     if (S.picked !== null || S.view !== 'qcm') return;
-    S.picked = ci; const it = S.queue[S.idx], ok = ci === 0;
+    S.picked = ci; const it = S.queue[S.idx], ok = ci === bonne(qOf(it));
     persist((m) => { m.res[key(it)] = ok; m.rt[key(it)] = Date.now(); delete m.ra[key(it)]; });
     render();
     const b = document.getElementById('etNext'); if (b) b.focus({ preventScroll: true });
@@ -432,7 +445,7 @@
       const n = koIt.filter((x) => x.page === pg);
       return el('div', { class: 'et-ko' },
         el('span', { class: 'et-kopg num' }, 'p. ' + pg),
-        el('span', { class: 'et-kot' }, n.map((x) => qOf(x).q).join(' · ')),
+        el('span', { class: 'et-kot' }, [...new Set(n.map((x) => qOf(x).q))].join(' · ')),
         el('span', { class: 'et-bad num' }, `${n.length} ratée${n.length > 1 ? 's' : ''}`),
         el('button', { class: 'et-btn et-sm', type: 'button', 'aria-label': `Revoir la page ${pg}`, onclick: () => { S.peekFrom = 'bilan'; S.view = 'peek'; S.peekPage = pg; render(); } }, ico(I.eye), 'Revoir'));
     }) : [el('p', { class: 'et-soft' }, 'Aucune erreur : tout est juste. Bravo !')];
@@ -467,7 +480,7 @@
     if (!S || root.hidden) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (S.view === 'peek') { S.view = S.peekFrom; render(); } else close(); return; }
     if (S.view === 'qcm' && S.picked === null) {
-      const i = '1234'.indexOf(e.key) >= 0 ? '1234'.indexOf(e.key) : 'abcd'.indexOf(e.key.toLowerCase());
+      const i = '123456'.indexOf(e.key) >= 0 ? '123456'.indexOf(e.key) : 'abcdef'.indexOf(e.key.toLowerCase());
       if (i >= 0 && S.order && i < S.order.length) { e.preventDefault(); pick(S.order[i]); }
     }
   }
@@ -477,7 +490,7 @@
     open,
     has: (data) => !!(data && data.pages && Object.keys(data.pages).length),
     count: (data) => data && data.pages ? Object.values(data.pages).reduce((a, l) => a + l.length, 0) : 0,
-    progress: (id) => { const m = load()[id]; return m ? m : null; },
+    progress: (id, data) => { const m = load()[cle(id, data)]; return m ? m : null; },
     synchro, imposer, verifier, etat
   };
 })();
